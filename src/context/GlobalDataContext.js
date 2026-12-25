@@ -8,8 +8,8 @@ import { getChainById, sepolia as sepoliaChain, base } from '../constants/chains
 
 const GlobalDataContext = createContext();
 
-// Constants for pagination
-const PER_PAGE = 10;
+// How many token IDs to request at once
+const TOKEN_ID_BATCH_SIZE = 10;
 
 // Removed ERC20_ABI as it's defined and used in WalletContext
 // const ERC20_ABI = [ ... ];
@@ -41,8 +41,6 @@ export const GlobalDataProvider = ({ children }) => {
   const [nfts, setNfts] = useState([]);
   const [loadingNFTs, setLoadingNFTs] = useState(false);
   const [nftError, setNftError] = useState(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
   const [totalNFTs, setTotalNFTs] = useState(0);
 
   // Stats state (remains the same)
@@ -68,14 +66,6 @@ export const GlobalDataProvider = ({ children }) => {
   const [loadingPrices, setLoadingPrices] = useState(false);
   const [priceError, setPriceError] = useState(null);
 
-  // External Stats state (removed unused setter)
-  const [externalStats, setExternalStats] = useState({
-    loading: false,
-    error: null,
-    data: null,
-    lastFetched: 0
-  });
-
   // --- Debounce Timestamps - Increased intervals for better performance ---
   const lastNftFetchTime = useRef(0);
   const MIN_NFT_FETCH_INTERVAL = 5000; // Increased from 1000ms to 5000ms
@@ -83,7 +73,6 @@ export const GlobalDataProvider = ({ children }) => {
   const MIN_STATS_FETCH_INTERVAL = 10000; // Increased from 3000ms to 10000ms
   const lastPriceFetchTime = useRef(0);
   const MIN_PRICE_FETCH_INTERVAL = 60000; // Increased to 1 minute
-  const MIN_EXTERNAL_STATS_FETCH_INTERVAL = 120000; // Increased to 2 minutes
 
   // --- Remove Contract Instance Getters --- 
   // We now get network-aware instances directly from useWallet()
@@ -172,7 +161,6 @@ export const GlobalDataProvider = ({ children }) => {
       console.log("Load NFTs: Skipped, not connected or dependencies not ready.");
       setNfts([]); // Clear NFTs if not connected
       setTotalNFTs(0);
-      setTotalPages(1);
       return;
     }
 
@@ -188,7 +176,7 @@ export const GlobalDataProvider = ({ children }) => {
     setNftError(null);
 
     try {
-      console.log(`Loading NFTs for account ${account} on chain ${selectedChainId}, page ${currentPage}`);
+      console.log(`Loading NFTs for account ${account} on chain ${selectedChainId}`);
       
       // Get total NFTs for user
       let totalNFTsCount = 0;
@@ -196,7 +184,6 @@ export const GlobalDataProvider = ({ children }) => {
         const balance = await nftContractInstance.balanceOf(account);
         totalNFTsCount = parseInt(balance.toString(), 10);
         setTotalNFTs(totalNFTsCount);
-        setTotalPages(Math.ceil(totalNFTsCount / PER_PAGE) || 1);
       } catch (error) {
         console.error('Error getting NFT balance:', error);
         setNftError('Error getting NFT balance');
@@ -210,28 +197,25 @@ export const GlobalDataProvider = ({ children }) => {
         return;
       }
 
-      // Fetch token IDs (adjust logic as needed, e.g., for pagination)
+      // Fetch every token ID the account owns, a few at a time
+      const fetchTokenId = async (index) => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            return (await nftContractInstance.tokenOfOwnerByIndex(account, index)).toString();
+          } catch (error) {
+            console.error(`Error fetching token at index ${index}:`, error);
+          }
+        }
+        return null;
+      };
+
       const tokenIds = [];
-      const promises = [];
-      const limit = Math.min(totalNFTsCount, 20); // Example: limit fetch
-      for (let i = 0; i < limit; i++) {
-        promises.push(
-          (async (index) => {
-            try {
-              // Assuming tokenOfOwnerByIndex exists and works consistently
-              const tokenId = await nftContractInstance.tokenOfOwnerByIndex(account, index);
-              return tokenId.toString();
-            } catch (error) {
-              console.error(`Error fetching token at index ${index}:`, error);
-              return null;
-            }
-          })(i)
-        );
+      for (let start = 0; start < totalNFTsCount; start += TOKEN_ID_BATCH_SIZE) {
+        const size = Math.min(TOKEN_ID_BATCH_SIZE, totalNFTsCount - start);
+        const batch = await Promise.all(Array.from({ length: size }, (_, i) => fetchTokenId(start + i)));
+        tokenIds.push(...batch.filter((tokenId) => tokenId !== null));
       }
-      
-      const results = await Promise.all(promises);
-      results.forEach(tokenId => { if (tokenId !== null) tokenIds.push(tokenId); });
-      
+
       if (tokenIds.length === 0) {
         setNftError("Could not retrieve your NFT IDs.");
         setNfts([]);
@@ -256,7 +240,7 @@ export const GlobalDataProvider = ({ children }) => {
       setLoadingNFTs(false);
     }
     // Updated dependencies
-  }, [isConnected, account, provider, selectedChainId, getCurrentAddresses, nftContract, xburnMinterContract, currentPage, loadNFTById]);
+  }, [isConnected, account, provider, selectedChainId, getCurrentAddresses, nftContract, xburnMinterContract, loadNFTById]);
 
   // Helper function to safely check contract method availability
   const contractHasMethod = useCallback((contract, methodName) => {
@@ -359,7 +343,7 @@ export const GlobalDataProvider = ({ children }) => {
         ampDecayDaysLeft
       });
       
-      let xenSupply = '0';
+      let xenSupply = null;
       try {
          if (xenContract && typeof xenContract.totalSupply === 'function') {
            xenSupply = await xenContract.totalSupply(); 
@@ -409,7 +393,8 @@ export const GlobalDataProvider = ({ children }) => {
         userXenBurned: ethers.utils.formatUnits(userXenBurnedAmount || '0', 18),
         userXburnMinted: '0', // No direct method to get this
         userXburnBurned: ethers.utils.formatUnits(userXburnBurnedAmount || '0', 18),
-        xenSupply: ethers.utils.formatUnits(xenSupply || '0', 18),
+        xenSupply: xenSupply ? ethers.utils.formatUnits(xenSupply, 18) : null,
+        xburnSupply: statsData?.totalXburnSupply ? ethers.utils.formatUnits(statsData.totalXburnSupply, 18) : null,
         xenInPool: ethers.utils.formatUnits(xenInPool || '0', 18),
         xburnInPool: ethers.utils.formatUnits(xburnInPool || '0', 18),
         daysSinceLaunch: daysSinceLaunch?.toString() ?? '0',
@@ -644,29 +629,6 @@ export const GlobalDataProvider = ({ children }) => {
   // Dependencies: Only trigger when chain or addresses change.
   }, [selectedChainId, getCurrentAddresses]);
 
-  // Fetch External Stats (removed unused refs/setters)
-  const fetchExternalStats = useCallback(async () => {
-      const now = Date.now();
-      // Use constant directly instead of ref
-      if (now - externalStats.lastFetched < MIN_EXTERNAL_STATS_FETCH_INTERVAL) { 
-          // console.log('Skipping external stats fetch, last fetch too recent');
-          return;
-      }
-      // lastExternalStatsFetchTime.current = now; // Removed ref update
-      setExternalStats(prev => ({ ...prev, loading: true, error: null }));
-      const url = "https://raw.githubusercontent.com/TreeCityWes/XBURN-STATS/refs/heads/main/stats.json";
-      try {
-          const response = await fetch(url, { cache: 'no-cache' });
-          if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-          const data = await response.json();
-          setExternalStats({ loading: false, data: data, lastFetched: now, error: null });
-      } catch (error) {
-          console.error('Error fetching external stats:', error);
-          setExternalStats(prev => ({ ...prev, loading: false, error: error.message }));
-      } 
-  // Dependency: only relies on its own lastFetched state to throttle.
-  }, [externalStats.lastFetched]); 
-
   // Main Data Loading Effect - Waits for connection AND contracts to be ready
   useEffect(() => {
     if (isConnected && account && provider && selectedChainId && !isLoadingContracts) { 
@@ -676,7 +638,6 @@ export const GlobalDataProvider = ({ children }) => {
       fetchBalances(true);
       loadStats();  
       fetchDexScreenerData();
-      fetchExternalStats(); 
       // Load only NFTs initially or on connection/network changes
       loadNFTs(); 
     } else {
@@ -685,7 +646,6 @@ export const GlobalDataProvider = ({ children }) => {
        // Clear data if not ready
        setNfts([]);
        setTotalNFTs(0);
-       setTotalPages(1);
        // Clear stats and prices too
        setStats({ loading: false, error: null, data: { /* initial data structure */ }, lastFetched: 0 });
        setXenPrice('0');
@@ -697,10 +657,9 @@ export const GlobalDataProvider = ({ children }) => {
     return () => {
       console.log("GlobalDataContext: Main useEffect cleanup.");
       // clearInterval(priceIntervalId);
-      // clearInterval(externalStatsIntervalId);
     };
   }, [isConnected, account, provider, selectedChainId, isLoadingContracts, 
-      loadNFTs, fetchBalances, loadStats, fetchDexScreenerData, fetchExternalStats]);
+      loadNFTs, fetchBalances, loadStats, fetchDexScreenerData]);
 
   // Claim NFT function - Use WalletContext contract instance
   const claimNFT = useCallback(async (tokenId) => {
@@ -762,9 +721,6 @@ export const GlobalDataProvider = ({ children }) => {
     loadNFTById,
     claimNFT,
     emergencyEndNFT,
-    currentPage,
-    totalPages,
-    setCurrentPage,
     totalNFTs,
     // Removed contract getters
     balances: { // Passed directly from useWallet()
@@ -780,24 +736,22 @@ export const GlobalDataProvider = ({ children }) => {
     loadStats,
     // account is available via useWallet() where needed
     // loading state combines local loading flags
-    loading: loadingNFTs || stats.loading || loadingPrices || externalStats.loading,
-    error: nftError || stats.error || priceError || externalStats.error,
+    loading: loadingNFTs || stats.loading || loadingPrices,
+    error: nftError || stats.error || priceError,
     xenPrice,
     xburnPrice,
     poolTvl,
     loadingPrices,
     priceError,
     fetchDexScreenerData, // Expose refetch function
-    externalStats,
-    fetchExternalStats, // Expose external stats fetch function
     activeTab,
     setActiveTab
   }), [
     nfts, loadingNFTs, nftError, loadNFTs, loadNFTById, claimNFT, emergencyEndNFT,
-    currentPage, totalPages, setCurrentPage, totalNFTs, ethBalance, xenBalance, xburnBalance,
+    totalNFTs, ethBalance, xenBalance, xburnBalance,
     xenBalanceRaw, xburnBalanceRaw, xenApprovalRaw, xburnApprovalRaw, stats, loadStats,
     loadingPrices, priceError, xenPrice, xburnPrice, poolTvl, fetchDexScreenerData,
-    externalStats, fetchExternalStats, activeTab, setActiveTab
+    activeTab, setActiveTab
   ]);
 
   // Add retry logic for failed network requests
