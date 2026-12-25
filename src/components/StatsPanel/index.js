@@ -67,11 +67,17 @@ const formatNumber = (num, options = {}) => {
   return val;
 };
 
+// Format a whole-dollar value, or null if the price or total it depends on (`source`) is missing
+const formatUsd = (value, source = value) => {
+  if (!(parseFloat(source) > 0)) return null;
+  return `$${(parseFloat(value) || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+};
+
 // Format very small prices like $0.0(zeros) semnifican digits
 const formatSmallPrice = (price, significantDigits = 4, maxTotalDecimals = 10) => {
   const priceNum = parseFloat(price);
   if (isNaN(priceNum) || priceNum === 0) {
-    return `$0.00`; // Or handle as needed
+    return null;
   }
 
   // If the number is not extremely small, format normally
@@ -110,26 +116,22 @@ const StatsPanel = () => {
       xburnPrice,
       poolTvl,
       totalNFTs,
-      externalStats,
       loading: isLoading,
       error: fetchError,
       loadStats,
       fetchDexScreenerData,
-      fetchExternalStats,
       selectedChainId // Add selectedChainId to access current chain
   } = useGlobalData();
 
   // Simplify state access and add logging
   const stats = globalStatsData?.data || {};
-  const extStats = externalStats?.data || {};
   
   // Handle stats refresh
   const handleRefreshStats = useCallback(() => {
     console.log("Manually refreshing stats...");
-    if (loadStats) loadStats();
+    if (loadStats) loadStats(true);
     if (fetchDexScreenerData) fetchDexScreenerData();
-    if (fetchExternalStats) fetchExternalStats();
-  }, [loadStats, fetchDexScreenerData, fetchExternalStats]);
+  }, [loadStats, fetchDexScreenerData]);
 
   // Add debug logging
   console.log("StatsPanel: Retrieved stats data:", {
@@ -173,13 +175,13 @@ const StatsPanel = () => {
   // Log derived values
   console.log("StatsPanel: Calculated values:", derivedStats);
 
-  // Helper to render a single stat item - Memoized
+  // Helper to render a single stat item - Memoized. A null value could not be loaded.
   const renderStatItem = useCallback((label, value, className = '', maxDecimals = 2) => (
     <div className={`stat-item ${className}`}>
       <span className="stat-label">{label}</span>
-      <span className="stat-value">{value}</span>
+      <span className="stat-value">{value ?? (isLoading ? '...' : 'Unavailable')}</span>
     </div>
-  ), []);
+  ), [isLoading]);
 
   // Helper to render a section - Memoized
   const renderSection = useCallback((title, children) => (
@@ -257,11 +259,11 @@ const StatsPanel = () => {
               {/* Middle Row */}
               {renderStatItem("XEN LP", formatNumber(stats.xenInPool || '0', { maxDecimals: 2 }))} 
               {renderStatItem("XBURN LP", formatNumber(stats.xburnInPool || '0', { maxDecimals: 2 }))}
-              {renderStatItem("Contract LP Value", `$${parseFloat(poolTvl || '0').toLocaleString(undefined, { maximumFractionDigits: 0 })}`)} {/* Whole USD */}
+              {renderStatItem("Contract LP Value", formatUsd(poolTvl))} {/* Whole USD */}
               
               {/* Bottom Row */}
-              {renderStatItem("XEN Total Supply", formatNumber(extStats.tokenSupply?.cbxen?.total_supply_formatted || '0', { maxDecimals: 2 }))}
-              {renderStatItem("XBURN Total Supply", formatNumber(extStats.tokenSupply?.xburn?.total_supply_formatted || '0', { maxDecimals: 2 }))}
+              {renderStatItem("XEN Total Supply", stats.xenSupply ? formatNumber(stats.xenSupply, { maxDecimals: 2 }) : null)}
+              {renderStatItem("XBURN Total Supply", stats.xburnSupply ? formatNumber(stats.xburnSupply, { maxDecimals: 2 }) : null)}
               {renderStatItem("burn ratio", "1,000,000:1")} {/* Placeholder Ratio */}
             </>
           ))}
@@ -270,15 +272,15 @@ const StatsPanel = () => {
             <>
               <div className="stat-pair-container">
                 {renderStatItem("Total XEN Burned", formatNumber(stats.totalXenBurned || '0', { maxDecimals: 2 }), 'highlight-burn')}
-                {renderStatItem("Value XEN Burned", `$${parseFloat(derivedStats.usdValueXenBurned || '0').toLocaleString(undefined, {maximumFractionDigits: 0})}`, 'highlight-value-green')}
+                {renderStatItem("Value XEN Burned", formatUsd(derivedStats.usdValueXenBurned, xenPrice), 'highlight-value-green')}
               </div>
               <div className="stat-pair-container">
                 {renderStatItem("Total XBURN Burned", formatNumber(stats.totalXburnBurned || '0', { maxDecimals: 2 }), 'highlight-burn')}
-                {renderStatItem("Value XBURN Burned", `$${parseFloat(derivedStats.usdValueXburnBurned || '0').toLocaleString(undefined, {maximumFractionDigits: 0})}`, 'highlight-value-green')}
+                {renderStatItem("Value XBURN Burned", formatUsd(derivedStats.usdValueXburnBurned, xburnPrice), 'highlight-value-green')}
               </div>
               <div className="stat-pair-container">
                 {renderStatItem("XBURN Circulating", formatNumber(stats.totalXburnMinted || '0', { maxDecimals: 2 }))}
-                {renderStatItem("XBURN Market Cap", `$${parseFloat(derivedStats.xburnMarketCap || '0').toLocaleString(undefined, {maximumFractionDigits: 0})}`, 'highlight-value-green')}
+                {renderStatItem("XBURN Market Cap", formatUsd(derivedStats.xburnMarketCap, xburnPrice), 'highlight-value-green')}
               </div>
             </>
           ))}

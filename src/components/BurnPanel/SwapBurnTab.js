@@ -28,7 +28,8 @@ const SwapBurnTab = ({
     
     const displayPerc = Math.min(100, Math.max(0, actualPerc));
     const remaining = formatDecimals(Math.max(0, threshold - accumulated), { useCommas: true });
-    const reached = accumulated >= (threshold * 0.999);
+    // Until progress has loaded the threshold is 0, which must not count as reached
+    const reached = threshold > 0 && accumulated >= (threshold * 0.999);
     
     return {
       actualPercentage: actualPerc,
