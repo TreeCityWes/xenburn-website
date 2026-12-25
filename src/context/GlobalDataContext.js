@@ -78,7 +78,8 @@ export const GlobalDataProvider = ({ children }) => {
   });
 
   // --- Debounce Timestamps - Increased intervals for better performance ---
-  const lastNftFetchTime = useRef(0);
+  const lastNftFetch = useRef({ wallet: null, time: 0 });
+  const latestNftLoad = useRef(0);
   const MIN_NFT_FETCH_INTERVAL = 5000; // Increased from 1000ms to 5000ms
   const lastStatsFetch = useRef({ contract: null, time: 0 });
   const MIN_STATS_FETCH_INTERVAL = 10000; // Increased from 3000ms to 10000ms
@@ -92,6 +93,10 @@ export const GlobalDataProvider = ({ children }) => {
   // const xenftBurnContract = useCallback(...);
   // const xenContract = useCallback(...);
   // const xburnContract = useCallback(...);
+
+  // What the page shows right now, for loads that finish after it has changed
+  const currentWallet = useRef(null);
+  currentWallet.current = { chainId: selectedChainId, account, contract: nftContract?.address };
 
   // --- Data Loading Functions (Updated for Multi-Chain) ---
 
@@ -162,9 +167,9 @@ export const GlobalDataProvider = ({ children }) => {
       return;
     }
 
-    const now = Date.now();
-    if (!forceRefresh && now - lastNftFetchTime.current < MIN_NFT_FETCH_INTERVAL) return;
-    lastNftFetchTime.current = now;
+    // A claim can outlast a wallet switch and then ask for the previous wallet's list
+    const wallet = { chainId: selectedChainId, account, contract: nftContract.address };
+    if (!isSameWallet(wallet, currentWallet.current)) return;
 
     // Use instances from WalletContext
     const minterContract = xburnMinterContract;
@@ -187,6 +192,16 @@ export const GlobalDataProvider = ({ children }) => {
         return; 
     }
 
+    // Throttled separately for each wallet, so a switch always loads the new list
+    const now = Date.now();
+    const lastFetch = lastNftFetch.current;
+    if (!forceRefresh && isSameWallet(lastFetch.wallet, wallet) && now - lastFetch.time < MIN_NFT_FETCH_INTERVAL) return;
+    lastNftFetch.current = { wallet, time: now };
+
+    // Only the newest load, for the wallet still in use, may change what is shown
+    const thisLoad = ++latestNftLoad.current;
+    const isOutdated = () => latestNftLoad.current !== thisLoad || !isSameWallet(wallet, currentWallet.current);
+
     setLoadingNFTs(true);
     setNftError(null);
 
@@ -197,10 +212,12 @@ export const GlobalDataProvider = ({ children }) => {
       let totalNFTsCount = 0;
       try {
         const balance = await nftContractInstance.balanceOf(account);
+        if (isOutdated()) return;
         totalNFTsCount = parseInt(balance.toString(), 10);
         setTotalNFTs(totalNFTsCount);
         setTotalPages(Math.ceil(totalNFTsCount / PER_PAGE) || 1);
       } catch (error) {
+        if (isOutdated()) return;
         console.error('Error getting NFT balance:', error);
         setNftError('Error getting NFT balance');
         setLoadingNFTs(false);
@@ -233,6 +250,7 @@ export const GlobalDataProvider = ({ children }) => {
       }
       
       const results = await Promise.all(promises);
+      if (isOutdated()) return;
       results.forEach(tokenId => { if (tokenId !== null) tokenIds.push(tokenId); });
       
       if (tokenIds.length === 0) {
@@ -245,6 +263,7 @@ export const GlobalDataProvider = ({ children }) => {
       // Load details for the first NFT (or handle pagination)
       const firstTokenId = tokenIds[0];
       const details = await loadNFTById(firstTokenId);
+      if (isOutdated()) return;
       
       if (details) {
         setNfts([{ ...details, allTokenIds: tokenIds }]);
@@ -254,9 +273,9 @@ export const GlobalDataProvider = ({ children }) => {
 
     } catch (error) {
       console.error(`Error loading NFTs on chain ${selectedChainId}:`, error);
-      setNftError(error.message);
+      if (!isOutdated()) setNftError(error.message);
     } finally {
-      setLoadingNFTs(false);
+      if (latestNftLoad.current === thisLoad) setLoadingNFTs(false);
     }
     // Updated dependencies
   }, [isConnected, account, provider, selectedChainId, getCurrentAddresses, nftContract, xburnMinterContract, currentPage, loadNFTById]);
@@ -696,6 +715,10 @@ export const GlobalDataProvider = ({ children }) => {
        // Reduced logging for better performance
        // console.log(`GlobalData: Not ready for loading. Clearing data. isConnected: ${isConnected}, account: ${!!account}, provider: ${!!provider}, chainId: ${selectedChainId}, contractsLoading: ${isLoadingContracts}`);
        // Clear data if not ready
+       latestNftLoad.current += 1;
+       lastNftFetch.current = { wallet: null, time: 0 };
+       setLoadingNFTs(false);
+       setNftError(null);
        setNfts([]);
        setTotalNFTs(0);
        setTotalPages(1);

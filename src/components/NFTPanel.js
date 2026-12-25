@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useGlobalData } from '../context/GlobalDataContext';
 import { useWallet } from '../context/WalletContext';
 import './NFTPanel/NFTPanel.css';
@@ -40,12 +40,16 @@ export const NFTPanel = () => {
   const confirmingEnd = isSameWallet(endRequest?.loadedFor, wallet) ? endRequest : null;
   const listIsStale = nfts?.length > 0 && !isSameWallet(nfts[0].loadedFor, wallet);
 
+  // The latest wallet and selection, for work that finishes after they have changed
+  const latest = useRef({});
+  latest.current = { wallet, loadedNFT };
+
   // Forget the confirmation after a switch, so that switching back doesn't reopen it
   useEffect(() => {
     setConfirmingEnd(null);
   }, [selectedChainId, account, nftContract]);
 
-  // The list can belong to the previous wallet state, for example when a slow load finishes late
+  // The list can still belong to the previous wallet state, for example just after a switch
   useEffect(() => {
     if (listIsStale) loadNFTs(true);
   }, [listIsStale, loadNFTs]);
@@ -107,17 +111,21 @@ export const NFTPanel = () => {
     }
   }, [account, currentPage, loadNFTs]);
 
-  // When nfts change, set the first one as selected if available
+  // When nfts change, keep the selected one if it is still listed, or else select the first
   useEffect(() => {
     if (nfts && nfts.length > 0 && nfts[0]) {
       console.log("NFTPanel: NFTs loaded successfully:", nfts.length, "NFTs");
       console.log("NFTPanel: First NFT data:", nfts[0]);
-      setSelectedNFT(nfts[0]);
-      setSelectedTokenId(nfts[0].tokenId);
+      const shown = latest.current.loadedNFT;
+      const isStillListed = shown && shown.tokenId !== nfts[0].tokenId &&
+        isSameWallet(shown.loadedFor, nfts[0].loadedFor) && nfts[0].allTokenIds?.includes(shown.tokenId);
+      const selected = isStillListed ? shown : nfts[0];
+      setSelectedNFT(selected);
+      setSelectedTokenId(selected.tokenId);
       
       // Load SVG for the selected NFT
-      if (nfts[0].tokenId) {
-        fetchNftSvg(nfts[0].tokenId);
+      if (selected.tokenId) {
+        fetchNftSvg(selected.tokenId);
       }
     } else {
       console.log("NFTPanel: No NFTs available or data is incomplete");
@@ -132,6 +140,7 @@ export const NFTPanel = () => {
     if (!tokenId || tokenId === selectedTokenId) return;
     
     console.log(`Selecting NFT with token ID: ${tokenId}`);
+    const startedFor = latest.current.wallet;
     setLoadingSelectedNFT(true);
     setSelectedTokenId(tokenId);
     setNftImage(null);
@@ -147,9 +156,11 @@ export const NFTPanel = () => {
         // Load the NFT details
         console.log(`Loading NFT details for token ID: ${tokenId}`);
         const nftDetails = await loadNFTById(tokenId);
+        if (!isSameWallet(startedFor, latest.current.wallet)) return;
         if (nftDetails) {
           console.log(`Successfully loaded NFT details for token ID: ${tokenId}`, nftDetails);
           setSelectedNFT(nftDetails);
+          setSelectedTokenId(tokenId); // the list may have reloaded meanwhile
         } else {
           console.error(`Failed to load NFT details for token ID: ${tokenId}`);
           toast.error(`Failed to load NFT #${tokenId}`);
@@ -166,6 +177,11 @@ export const NFTPanel = () => {
     }
   }, [nfts, selectedTokenId, loadNFTById, fetchNftSvg]);
 
+  // Show the new details of an NFT, unless another one has been opened since
+  const updateNFT = (nft, updatedNFT) => setSelectedNFT((shown) => (
+    shown?.tokenId === nft.tokenId && isSameWallet(shown.loadedFor, nft.loadedFor) ? updatedNFT : shown
+  ));
+
   const handleClaimNFT = async (nft) => {
     if (claiming) return;
     const { tokenId, loadedFor } = nft;
@@ -177,7 +193,7 @@ export const NFTPanel = () => {
       toast.success(`NFT #${tokenId} claimed.`);
       // Refresh the NFT details after claiming
       const updatedNFT = await loadNFTById(tokenId);
-      setSelectedNFT(updatedNFT);
+      updateNFT(nft, updatedNFT);
     } catch (error) {
       console.error('Error claiming NFT:', error);
       toast.error(describeTxFailure('Claim failed.', error));
@@ -198,7 +214,7 @@ export const NFTPanel = () => {
       toast.success(`NFT #${tokenId} ended.`);
       // Refresh the NFT details after emergency ending
       const updatedNFT = await loadNFTById(tokenId);
-      setSelectedNFT(updatedNFT);
+      updateNFT(nft, updatedNFT);
     } catch (error) {
       console.error('Error emergency ending NFT:', error);
       toast.error(describeTxFailure('Emergency End failed.', error));

@@ -19,7 +19,7 @@ let sent;
 let wait;
 let holdNextList;
 
-const createWallet = ({ chainId, account, matured = false, nftAddress = getAddresses(chainId).XBURN_NFT_ADDRESS }) => {
+const createWallet = ({ chainId, account, matured = false, tokenIds = [12], nftAddress = getAddresses(chainId).XBURN_NFT_ADDRESS }) => {
   const addresses = { ...getAddresses(chainId), XBURN_NFT_ADDRESS: nftAddress };
   const provider = { _isProvider: true, getNetwork: async () => ({ chainId: live.chainId }), getSigner: () => ({}) };
   const send = (method) => async (...args) => {
@@ -39,13 +39,13 @@ const createWallet = ({ chainId, account, matured = false, nftAddress = getAddre
     getGlobalStats: async () => [big(0), big(0), big(0), big(0), big(0)],
   };
   minter.connect = () => minter;
-  // Every chain, account and contract here has an NFT #12
+  // Unless a test says otherwise, every chain, account and contract here has an NFT #12
   const nft = {
     address: nftAddress,
-    balanceOf: async () => big(1),
-    tokenOfOwnerByIndex: async () => {
+    balanceOf: async () => big(tokenIds.length),
+    tokenOfOwnerByIndex: async (_owner, index) => {
       if (holdNextList) { const hold = holdNextList; holdNextList = null; await hold; }
-      return big(12);
+      return big(tokenIds[index]);
     },
     ownerOf: async () => account,
     getLockDetails: async () => ({
@@ -80,6 +80,8 @@ const openDialog = () => {
   fireEvent.click(screen.getByRole('button', { name: /emergency end/i }));
   return screen.getByRole('dialog');
 };
+
+afterEach(() => jest.restoreAllMocks());
 
 beforeEach(() => {
   toast.remove(); // notifications outlive a test
@@ -141,6 +143,68 @@ test('a claim that finishes after a network switch leaves the new network alone'
   await act(async () => { finish(); });
   await settle();
   expect(screen.getByText(`${PULSECHAIN} XBURN`)).toBeInTheDocument();
+});
+
+test('a claim that empties one account leaves the NFTs of the account switched to', async () => {
+  let finish;
+  wait = () => new Promise((resolve) => { finish = () => resolve({ status: 1 }); });
+  const tokenIds = [12];
+  const { useNext } = await start({ chainId: BASE, account: ALICE, matured: true, tokenIds });
+  fireEvent.click(screen.getByRole('button', { name: 'Claim Rewards' }));
+  await settle();
+  live = { chainId: BASE, account: BOB };
+  await useNext(createWallet({ chainId: BASE, account: BOB, matured: true, tokenIds: [34] }));
+  tokenIds.pop();
+  await act(async () => { finish(); });
+  await settle();
+  expect(screen.getByText('NFT #34 Details')).toBeInTheDocument();
+});
+
+test('a load that fails after a network switch does not show its error on the new network', async () => {
+  let fail;
+  holdNextList = new Promise((_resolve, reject) => { fail = () => reject(new Error('network changed')); });
+  const { useNext } = await start({ chainId: BASE, account: ALICE });
+  live = { chainId: PULSECHAIN, account: ALICE };
+  await useNext(createWallet({ chainId: PULSECHAIN, account: ALICE, tokenIds: [34] }));
+  await act(async () => { fail(); });
+  await settle();
+  expect(screen.getByText('NFT #34 Details')).toBeInTheDocument();
+});
+
+test('an NFT picked just before an account switch does not replace the new account\'s NFT', async () => {
+  const { wallet, useNext } = await start({ chainId: BASE, account: ALICE, tokenIds: [12, 13] });
+  let release;
+  const { ownerOf } = wallet.nftContract;
+  wallet.nftContract.ownerOf = async (id) => { await new Promise((resolve) => { release = resolve; }); return ownerOf(id); };
+  fireEvent.change(screen.getByLabelText('Select NFT:'), { target: { value: '13' } });
+  live = { chainId: BASE, account: BOB };
+  await useNext(createWallet({ chainId: BASE, account: BOB, tokenIds: [34] }));
+  await act(async () => { release(); });
+  await settle();
+  expect(screen.getByText('NFT #34 Details')).toBeInTheDocument();
+});
+
+test('the claimed NFT stays selected after the list reloads', async () => {
+  await start({ chainId: BASE, account: ALICE, matured: true, tokenIds: [12, 13, 14] });
+  fireEvent.change(screen.getByLabelText('Select NFT:'), { target: { value: '13' } });
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Claim Rewards' }));
+  await settle();
+  expect(sent).toMatchObject([{ method: 'claimLockedXBURN', args: ['13'] }]);
+  expect(screen.getByLabelText('Select NFT:')).toHaveValue('13');
+  expect(screen.getByText('NFT #13 Details')).toBeInTheDocument();
+});
+
+test('the first NFT is selected when the claimed one is no longer in the list', async () => {
+  const tokenIds = [12, 13];
+  await start({ chainId: BASE, account: ALICE, matured: true, tokenIds });
+  fireEvent.change(screen.getByLabelText('Select NFT:'), { target: { value: '13' } });
+  await settle();
+  wait = async () => { tokenIds.pop(); return { status: 1 }; };
+  fireEvent.click(screen.getByRole('button', { name: 'Claim Rewards' }));
+  await settle();
+  expect(screen.getByLabelText('Select NFT:')).toHaveValue('12');
+  expect(screen.getByText('NFT #12 Details')).toBeInTheDocument();
 });
 
 test.each(['claimNFT', 'emergencyEndNFT'])('%s refuses NFT details loaded for another network', async (action) => {
