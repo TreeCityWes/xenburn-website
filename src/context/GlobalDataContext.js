@@ -219,7 +219,7 @@ export const GlobalDataProvider = ({ children }) => {
 
       // Fetch every token ID the account owns, a few at a time
       const fetchTokenId = async (index) => {
-        for (let attempt = 0; attempt < 2; attempt++) {
+        for (let attempt = 0; attempt < 2 && !isOutdated(); attempt++) {
           try {
             return (await nftContractInstance.tokenOfOwnerByIndex(account, index)).toString();
           } catch (error) {
@@ -233,9 +233,9 @@ export const GlobalDataProvider = ({ children }) => {
       for (let start = 0; start < totalNFTsCount; start += TOKEN_ID_BATCH_SIZE) {
         const size = Math.min(TOKEN_ID_BATCH_SIZE, totalNFTsCount - start);
         const batch = await Promise.all(Array.from({ length: size }, (_, i) => fetchTokenId(start + i)));
+        if (isOutdated()) return;
         tokenIds.push(...batch.filter((tokenId) => tokenId !== null));
       }
-      if (isOutdated()) return;
 
       if (tokenIds.length === 0) {
         setNftError("Could not retrieve your NFT IDs.");
