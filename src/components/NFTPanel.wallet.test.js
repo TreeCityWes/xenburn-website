@@ -76,6 +76,10 @@ const start = async (options) => {
   };
   return { wallet, useNext };
 };
+const passMaturity = () => {
+  const later = Date.now() + 101 * 86400 * 1000;
+  jest.spyOn(Date, 'now').mockImplementation(() => later);
+};
 const openDialog = () => {
   fireEvent.click(screen.getByRole('button', { name: /emergency end/i }));
   return screen.getByRole('dialog');
@@ -205,6 +209,21 @@ test('the first NFT is selected when the claimed one is no longer in the list', 
   await settle();
   expect(screen.getByLabelText('Select NFT:')).toHaveValue('12');
   expect(screen.getByText('NFT #12 Details')).toBeInTheDocument();
+});
+
+test.each([
+  ['Emergency End is clicked', () => {}, /emergency end/i],
+  ['End early is confirmed', openDialog, 'End early'],
+])('an NFT that has matured by the time %s can be claimed instead', async (_name, before, button) => {
+  await start({ chainId: BASE, account: ALICE });
+  before();
+  passMaturity();
+  fireEvent.click(screen.getByRole('button', { name: button }));
+  await settle();
+  expect(screen.getByText(/NFT #12 has matured/)).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Claim Rewards' })).toBeInTheDocument();
+  expect(sent).toEqual([]);
 });
 
 test.each(['claimNFT', 'emergencyEndNFT'])('%s refuses NFT details loaded for another network', async (action) => {

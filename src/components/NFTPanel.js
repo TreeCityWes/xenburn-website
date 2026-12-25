@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useReducer, useRef } from 'react';
 import { useGlobalData } from '../context/GlobalDataContext';
 import { useWallet } from '../context/WalletContext';
 import './NFTPanel/NFTPanel.css';
 import { ethers } from 'ethers';
 import { toast } from 'react-hot-toast';
 import { describeTxFailure, isSameWallet } from '../utils/transactions';
+
+const hasMatured = (nft) => Math.floor(Date.now() / 1000) >= nft.details.maturityTs;
 
 export const NFTPanel = () => {
   const { 
@@ -33,6 +35,7 @@ export const NFTPanel = () => {
   const [loadingSelectedNFT, setLoadingSelectedNFT] = useState(false);
   const [nftImage, setNftImage] = useState(null);
   const [endRequest, setConfirmingEnd] = useState(null);
+  const [, refreshView] = useReducer((count) => count + 1, 0);
 
   // Never show or act on an NFT that was loaded for another network, account or contract
   const wallet = { chainId: selectedChainId, account, contract: nftContract?.address };
@@ -202,8 +205,17 @@ export const NFTPanel = () => {
     }
   };
 
+  // Time passes without a render, so check again whenever the user acts on an early end
+  const stopIfMatured = (nft) => {
+    if (!hasMatured(nft)) return false;
+    setConfirmingEnd(null);
+    refreshView(); // swaps the Emergency End button for Claim Rewards
+    toast(`NFT #${nft.tokenId} has matured. You can now claim the full reward.`);
+    return true;
+  };
+
   const handleEmergencyEnd = async (nft) => {
-    if (emergencyEnding) return;
+    if (emergencyEnding || stopIfMatured(nft)) return;
     const { tokenId, loadedFor } = nft;
     
     setConfirmingEnd(null);
@@ -423,7 +435,7 @@ export const NFTPanel = () => {
           {!claimed && !isMatured && (
             <button 
               className="emergency-end-button"
-              onClick={() => setConfirmingEnd(selectedNFT)}
+              onClick={() => { if (!stopIfMatured(selectedNFT)) setConfirmingEnd(selectedNFT); }}
               disabled={emergencyEnding}
             >
               {emergencyEnding ? 'Processing...' : 'Emergency End (Forfeit Rewards)'}
