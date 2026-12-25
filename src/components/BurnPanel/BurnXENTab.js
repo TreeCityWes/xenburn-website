@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { Tooltip } from '../../utils/components/Tooltip';
 import { XEN_ABI } from '../../constants/addresses';
 import { useWallet } from '../../context/WalletContext';
-import { sendChecked } from '../../utils/transactions';
+import { describeTxFailure, sendChecked, waitForSuccess } from '../../utils/transactions';
 
 // Import utility functions
 import { 
@@ -230,15 +230,16 @@ const BurnXENTab = ({
         const tx = await tokenContract.approve(burnerAddress, amountToApproveWei);
         
         toast('Approval transaction submitted...', { icon: '⏳' });
-        await tx.wait();
+        await waitForSuccess(tx);
         
         // Only pass the refresh flag
         if (fetchBalances) await fetchBalances(true); 
         
         toast.success(`${parseFloat(rawXenAmount).toFixed(2)} XEN tokens approved successfully!`);
     } catch (err) {
-        toast.error(`Approval failed: ${err.reason || err.message}`);
-        setError('Approval failed');
+        const message = describeTxFailure('Approval failed:', err);
+        toast.error(message);
+        setError(message);
     } finally {
         setIsApproveLoading(false);
     }
@@ -295,11 +296,12 @@ const BurnXENTab = ({
           method: 'burnXEN',
           args: [amountWei, selectedTerm],
           overrides: { gasLimit: 1000000, gasPrice: adjustedGasPrice },
-          chainId: selectedChainId
+          chainId: selectedChainId,
+          account
         });
         
         toast('Burn transaction submitted... ', { icon: '🔥' });
-        await tx.wait();
+        await waitForSuccess(tx);
         
         toast.success('XEN burned successfully!');
         
@@ -310,8 +312,9 @@ const BurnXENTab = ({
 
     } catch (err) {
         console.error('Error burning XEN:', err);
-        toast.error(`Burn failed: ${err.reason || err.message}`);
-        setError('Burn transaction failed');
+        const message = describeTxFailure('Burn failed:', err);
+        toast.error(message);
+        setError(message);
     } finally {
         setIsBurnLoading(false);
     }

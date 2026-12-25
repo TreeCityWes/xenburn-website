@@ -38,7 +38,7 @@ import {
 
 // Import wallet context
 import { useWallet } from '../../context/WalletContext';
-import { sendChecked } from '../../utils/transactions';
+import { describeTxFailure, sendChecked, waitForSuccess } from '../../utils/transactions';
 import { useGlobalData } from '../../context/GlobalDataContext';
 
 // Update logo references to use public folder paths
@@ -260,7 +260,7 @@ const BurnPanel = () => {
       const tx = await xburnTokenContract.connect(signer).approve(spenderAddress, maxApproval);
         
       toast('Approval transaction submitted...', { icon: 'ℹ️' });
-      await tx.wait();
+      await waitForSuccess(tx);
       
       if (fetchBalances) { 
           await fetchBalances(true); 
@@ -271,7 +271,7 @@ const BurnPanel = () => {
       toast.success(`${tokenName} tokens approved successfully!`);
     } catch (error) {
       console.error('Error approving tokens:', error);
-      toast.error(`Error approving tokens: ${error.message || error.reason}`);
+      toast.error(describeTxFailure('Error approving tokens:', error));
     } finally {
       setIsLoading(false);
       setApproving(false);
@@ -317,11 +317,12 @@ const BurnPanel = () => {
         method: 'burnXburn',
         args: [amountWei],
         overrides: { gasLimit: 1000000, gasPrice: adjustedGasPrice },
-        chainId: selectedChainId
+        chainId: selectedChainId,
+        account
       });
       
       toast('Burn transaction submitted...', { icon: 'ℹ️' });
-      await tx.wait();
+      await waitForSuccess(tx);
       
       setXburnAmount('');
       if (fetchBalances) await fetchBalances(true); 
@@ -329,7 +330,7 @@ const BurnPanel = () => {
       toast.success('XBURN burned successfully!');
     } catch (error) {
       console.error('Error burning XBURN:', error);
-      toast.error(`Error burning XBURN: ${error.message || error.reason}`);
+      toast.error(describeTxFailure('Error burning XBURN:', error));
     } finally {
       setIsLoading(false);
     }
@@ -367,11 +368,12 @@ const BurnPanel = () => {
         method: 'swapXenForXburn',
         args: [minXburnReceived],
         overrides: { gasLimit: 2000000, gasPrice: adjustedGasPrice },
-        chainId: selectedChainId
+        chainId: selectedChainId,
+        account
       });
       
       toast('Swap & Burn transaction submitted...', { icon: 'ℹ️' });
-      await tx.wait();
+      await waitForSuccess(tx);
       
       if (fetchBalances) await fetchBalances(true);
       fetchSwapBurnProgress();
@@ -379,17 +381,7 @@ const BurnPanel = () => {
       toast.success('Swap & Burn executed successfully!');
     } catch (error) {
       console.error('Error executing Swap & Burn:', error);
-       if (error.message?.includes('cannot estimate gas') || error.reason?.includes('gas required exceeds allowance')) {
-        toast.error('Gas estimation failed. Contract may not be ready or issue with state. Try later.');
-      } else if (error.message?.includes('execution reverted') || error.reason) {
-         toast.error(`Transaction reverted: ${error.reason || 'Check threshold/state.'}`);
-      } else if (error.message?.includes('user rejected')) {
-        toast.error('Transaction was rejected by user.');
-      } else if (error.message?.includes('insufficient funds')) {
-        toast.error('Insufficient funds for gas.');
-      } else {
-        toast.error(`Error executing Swap & Burn: ${error.message || error.reason}`);
-      }
+      toast.error(describeTxFailure('Error executing Swap & Burn:', error));
     } finally {
       setIsLoading(false);
     }

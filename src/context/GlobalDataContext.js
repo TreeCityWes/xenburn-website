@@ -5,7 +5,7 @@ import { useWallet } from './WalletContext';
 import { XEN_ABI } from '../constants/addresses'; 
 // Import getChainById and the specific sepolia chain object
 import { getChainById, sepolia as sepoliaChain, base } from '../constants/chains'; 
-import { sendChecked } from '../utils/transactions';
+import { isSameWallet, sendChecked, waitForSuccess } from '../utils/transactions';
 
 const GlobalDataContext = createContext();
 
@@ -135,6 +135,8 @@ export const GlobalDataProvider = ({ children }) => {
       
       return {
         tokenId: tokenId.toString(),
+        // Which wallet state these details belong to; token IDs repeat across networks
+        loadedFor: { chainId: selectedChainId, account, contract: nftContractInstance.address },
         details: {
           xenAmount: details.xenAmount.toString(),
           maturityTs: details.maturityTs.toString(),
@@ -703,22 +705,31 @@ export const GlobalDataProvider = ({ children }) => {
   }, [isConnected, account, provider, selectedChainId, isLoadingContracts, 
       loadNFTs, fetchBalances, loadStats, fetchDexScreenerData, fetchExternalStats]);
 
+  // Refuses to act on NFT details that were loaded for another network, account or contract
+  const assertLoadedForWallet = useCallback((loadedFor) => {
+    if (!isSameWallet(loadedFor, { chainId: selectedChainId, account, contract: nftContract?.address })) {
+      throw new Error('Your network or account changed after this NFT was loaded. Nothing was sent.');
+    }
+  }, [selectedChainId, account, nftContract]);
+
   // Claim NFT function - Use WalletContext contract instance
-  const claimNFT = useCallback(async (tokenId) => {
+  const claimNFT = useCallback(async (tokenId, loadedFor) => {
     const contract = xburnMinterContract;
     if (!isConnected || !account || !provider || !contract) {
       throw new Error("Wallet not connected or contract not initialized");
     }
     try {
+      assertLoadedForWallet(loadedFor);
       const signer = provider.getSigner();
       const connectedContract = contract.connect(signer);
       const tx = await sendChecked({
         contract: connectedContract,
         method: 'claimLockedXBURN',
         args: [tokenId],
-        chainId: selectedChainId
+        chainId: selectedChainId,
+        account
       });
-      await tx.wait();
+      await waitForSuccess(tx);
       // Re-fetch data after successful claim
       loadNFTs(true); 
       loadStats();
@@ -729,24 +740,26 @@ export const GlobalDataProvider = ({ children }) => {
       console.error("Error claiming NFT:", error);
       throw error;
     }
-  }, [isConnected, account, provider, selectedChainId, xburnMinterContract, loadNFTs, loadStats]);
+  }, [isConnected, account, provider, selectedChainId, xburnMinterContract, assertLoadedForWallet, loadNFTs, loadStats]);
 
   // Emergency end NFT function - Use WalletContext contract instance
-  const emergencyEndNFT = useCallback(async (tokenId) => {
+  const emergencyEndNFT = useCallback(async (tokenId, loadedFor) => {
     const contract = xburnMinterContract;
      if (!isConnected || !account || !provider || !contract) {
       throw new Error("Wallet not connected or contract not initialized");
     }
     try {
+      assertLoadedForWallet(loadedFor);
       const signer = provider.getSigner();
       const connectedContract = contract.connect(signer);
       const tx = await sendChecked({
         contract: connectedContract,
         method: 'emergencyEnd',
         args: [tokenId],
-        chainId: selectedChainId
+        chainId: selectedChainId,
+        account
       });
-      await tx.wait();
+      await waitForSuccess(tx);
        // Re-fetch data after successful action
       loadNFTs(true);
       loadStats();
@@ -755,7 +768,7 @@ export const GlobalDataProvider = ({ children }) => {
       console.error("Error emergency ending NFT:", error);
       throw error;
     }
-  }, [isConnected, account, provider, selectedChainId, xburnMinterContract, loadNFTs, loadStats]);
+  }, [isConnected, account, provider, selectedChainId, xburnMinterContract, assertLoadedForWallet, loadNFTs, loadStats]);
 
   // Add state to track when NFT or Stats tabs are active
   const [activeTab, setActiveTab] = useState(() => {

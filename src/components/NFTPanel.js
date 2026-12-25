@@ -4,7 +4,7 @@ import { useWallet } from '../context/WalletContext';
 import './NFTPanel/NFTPanel.css';
 import { ethers } from 'ethers';
 import { toast } from 'react-hot-toast';
-import { describeTxError } from '../utils/transactions';
+import { describeTxFailure, isSameWallet } from '../utils/transactions';
 
 export const NFTPanel = () => {
   const { 
@@ -22,16 +22,33 @@ export const NFTPanel = () => {
   
   const {
     account,
-    nftContract
+    nftContract,
+    selectedChainId
   } = useWallet();
 
-  const [selectedNFT, setSelectedNFT] = useState(null);
+  const [loadedNFT, setSelectedNFT] = useState(null);
   const [claiming, setClaiming] = useState(false);
   const [emergencyEnding, setEmergencyEnding] = useState(false);
   const [selectedTokenId, setSelectedTokenId] = useState(null);
   const [loadingSelectedNFT, setLoadingSelectedNFT] = useState(false);
   const [nftImage, setNftImage] = useState(null);
-  const [confirmingEnd, setConfirmingEnd] = useState(null);
+  const [endRequest, setConfirmingEnd] = useState(null);
+
+  // Never show or act on an NFT that was loaded for another network, account or contract
+  const wallet = { chainId: selectedChainId, account, contract: nftContract?.address };
+  const selectedNFT = isSameWallet(loadedNFT?.loadedFor, wallet) ? loadedNFT : null;
+  const confirmingEnd = isSameWallet(endRequest?.loadedFor, wallet) ? endRequest : null;
+  const listIsStale = nfts?.length > 0 && !isSameWallet(nfts[0].loadedFor, wallet);
+
+  // Forget the confirmation after a switch, so that switching back doesn't reopen it
+  useEffect(() => {
+    setConfirmingEnd(null);
+  }, [selectedChainId, account, nftContract]);
+
+  // The list can belong to the previous wallet state, for example when a slow load finishes late
+  useEffect(() => {
+    if (listIsStale) loadNFTs(true);
+  }, [listIsStale, loadNFTs]);
 
   // Fetch NFT SVG from tokenURI - define fetchNftSvg BEFORE using it in any effects
   const fetchNftSvg = useCallback(async (tokenId) => {
@@ -149,40 +166,42 @@ export const NFTPanel = () => {
     }
   }, [nfts, selectedTokenId, loadNFTById, fetchNftSvg]);
 
-  const handleClaimNFT = async (tokenId) => {
+  const handleClaimNFT = async (nft) => {
     if (claiming) return;
+    const { tokenId, loadedFor } = nft;
     
     setClaiming(true);
     try {
       console.log("Claiming NFT:", tokenId);
-      await claimNFT(tokenId);
+      await claimNFT(tokenId, loadedFor);
       toast.success(`NFT #${tokenId} claimed.`);
       // Refresh the NFT details after claiming
       const updatedNFT = await loadNFTById(tokenId);
       setSelectedNFT(updatedNFT);
     } catch (error) {
       console.error('Error claiming NFT:', error);
-      toast.error(`Claim failed. ${describeTxError(error)}`);
+      toast.error(describeTxFailure('Claim failed.', error));
     } finally {
       setClaiming(false);
     }
   };
 
-  const handleEmergencyEnd = async (tokenId) => {
+  const handleEmergencyEnd = async (nft) => {
     if (emergencyEnding) return;
+    const { tokenId, loadedFor } = nft;
     
     setConfirmingEnd(null);
     setEmergencyEnding(true);
     try {
       console.log("Emergency ending NFT:", tokenId);
-      await emergencyEndNFT(tokenId);
+      await emergencyEndNFT(tokenId, loadedFor);
       toast.success(`NFT #${tokenId} ended.`);
       // Refresh the NFT details after emergency ending
       const updatedNFT = await loadNFTById(tokenId);
       setSelectedNFT(updatedNFT);
     } catch (error) {
       console.error('Error emergency ending NFT:', error);
-      toast.error(`Emergency End failed. ${describeTxError(error)}`);
+      toast.error(describeTxFailure('Emergency End failed.', error));
     } finally {
       setEmergencyEnding(false);
     }
@@ -377,7 +396,7 @@ export const NFTPanel = () => {
           {!claimed && isMatured && (
             <button 
               className="claim-button"
-              onClick={() => handleClaimNFT(selectedNFT.tokenId)}
+              onClick={() => handleClaimNFT(selectedNFT)}
               disabled={claiming}
               style={{ background: "#ff5722", color: "white" }}
             >
@@ -442,7 +461,7 @@ export const NFTPanel = () => {
           </p>
           <div className="confirmation-buttons">
             <button className="confirm-no" autoFocus onClick={() => setConfirmingEnd(null)}>Keep NFT</button>
-            <button className="confirm-yes" onClick={() => handleEmergencyEnd(tokenId)}>End early</button>
+            <button className="confirm-yes" onClick={() => handleEmergencyEnd(confirmingEnd)}>End early</button>
           </div>
         </div>
       </div>

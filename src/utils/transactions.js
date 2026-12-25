@@ -6,10 +6,20 @@ const REVERT_MESSAGES = {
   TokenNotClaimable: 'this NFT can’t be claimed yet',
 };
 
-const assertChain = async (contract, chainId) => {
+const sameAddress = (a, b) => Boolean(a && b) && a.toLowerCase() === b.toLowerCase();
+
+/** Whether two { chainId, account, contract } records describe the same wallet state. */
+export const isSameWallet = (a, b) =>
+  Boolean(a && b) && a.chainId === b.chainId && sameAddress(a.account, b.account) && sameAddress(a.contract, b.contract);
+
+// Asks the wallet itself, as the page may not have caught up with a switch yet
+const assertWallet = async (contract, chainId, account) => {
   const network = await contract.provider.getNetwork();
   if (network.chainId !== chainId) {
     throw new Error('Your wallet is on a different network. Switch network and try again.');
+  }
+  if (!sameAddress(await contract.signer.getAddress(), account)) {
+    throw new Error('Your wallet is using a different account. Nothing was sent.');
   }
 };
 
@@ -31,11 +41,11 @@ const getRevertReason = (error) => {
 
 /**
  * Sends a contract transaction after checking that the wallet is on the expected chain and
- * that a read-only simulation doesn't revert, so users don't pay gas for a known failure.
+ * account, and that a read-only simulation doesn't revert, so users don't pay gas for a known failure.
  * The simulation uses its own copy of the inputs: args and overrides are sent as given.
  */
-export const sendChecked = async ({ contract, method, args, overrides, chainId }) => {
-  await assertChain(contract, chainId);
+export const sendChecked = async ({ contract, method, args, overrides, chainId, account }) => {
+  await assertWallet(contract, chainId, account);
 
   try {
     await contract.callStatic[method](...args, overrides?.gasLimit ? { gasLimit: overrides.gasLimit } : {});
@@ -45,12 +55,38 @@ export const sendChecked = async ({ contract, method, args, overrides, chainId }
     console.warn(`Could not simulate ${method}; continuing without it:`, error);
   }
 
-  await assertChain(contract, chainId);
+  await assertWallet(contract, chainId, account);
   return overrides ? contract[method](...args, overrides) : contract[method](...args);
 };
 
-/** Short explanation of a failed transaction for a notification. */
-export const describeTxError = (error) => {
-  if (error?.code === 4001 || error?.code === 'ACTION_REJECTED') return 'You rejected the request in your wallet.';
-  return error?.reason || error?.message || 'Unknown error';
+/**
+ * Waits for a sent transaction and returns its receipt only if it took effect.
+ * ethers also throws when a wallet replaces the transaction, even if the replacement is the
+ * same transaction at a higher fee ("speed up") and succeeded.
+ */
+export const waitForSuccess = async (tx) => {
+  try {
+    return await tx.wait();
+  } catch (error) {
+    if (error?.code === 'CALL_EXCEPTION') throw new Error('The transaction failed on the network.');
+    if (error?.code !== 'TRANSACTION_REPLACED') throw Object.assign(error, { transactionHash: tx.hash });
+
+    const { reason, cancelled, receipt } = error;
+    if (reason === 'repriced' && !cancelled) {
+      if (receipt?.status === 1) return receipt;
+      throw new Error('The transaction was resubmitted with a new fee, but failed on the network.');
+    }
+    if (reason === 'cancelled') throw new Error('The transaction was cancelled in your wallet.');
+    throw new Error('The transaction was replaced by a different one from your wallet. Check your wallet activity before trying again.');
+  }
+};
+
+/** Notification text for a transaction that did not succeed, or whose result is not known. */
+export const describeTxFailure = (prefix, error) => {
+  if (error?.code === 4001 || error?.code === 'ACTION_REJECTED') return `${prefix} You rejected the request in your wallet.`;
+  // Already sent, but the result could not be read. It may still succeed, so don't call it a failure.
+  if (error?.transactionHash) {
+    return 'Your transaction was sent, but its result could not be confirmed. Check your wallet activity before trying again.';
+  }
+  return `${prefix} ${error?.reason || error?.message || 'Unknown error'}`;
 };

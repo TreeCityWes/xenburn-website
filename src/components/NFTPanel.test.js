@@ -10,6 +10,8 @@ jest.mock('../context/WalletContext', () => ({ useWallet: jest.fn() }));
 const art = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg"/>')}`;
 const tokenURI = `data:application/json;base64,${btoa(JSON.stringify({ image: art }))}`;
 
+const loadedFor = { chainId: 8453, account: '0x1', contract: '0x2' };
+
 const show = ({ matured }) => {
   const actions = {
     claimNFT: jest.fn().mockRejectedValue({ code: 'ACTION_REJECTED' }),
@@ -18,6 +20,7 @@ const show = ({ matured }) => {
   const nft = {
     tokenId: '7',
     allTokenIds: ['7'],
+    loadedFor,
     details: {
       xenAmount: '5000000000000000000000000',
       termDays: '365',
@@ -28,7 +31,7 @@ const show = ({ matured }) => {
       rewardAmount: '5370000000000000000',
     },
   };
-  useWallet.mockReturnValue({ account: '0x1', nftContract: { address: '0x2', tokenURI: async () => tokenURI } });
+  useWallet.mockReturnValue({ account: '0x1', selectedChainId: 8453, nftContract: { address: '0x2', tokenURI: async () => tokenURI } });
   const data = { nfts: [nft], loadNFTs: () => {}, loadNFTById: async () => null, currentPage: 1, totalPages: 1, ...actions };
   useGlobalData.mockReturnValue(data);
   render(<><Toaster /><NFTPanel /></>);
@@ -64,5 +67,5 @@ test('ending early needs confirmation and says what is lost', async () => {
 
   open();
   fireEvent.click(screen.getByRole('button', { name: 'End early' }));
-  await waitFor(() => expect(emergencyEndNFT).toHaveBeenCalledWith('7'));
+  await waitFor(() => expect(emergencyEndNFT).toHaveBeenCalledWith('7', loadedFor));
 });
