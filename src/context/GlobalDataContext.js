@@ -5,6 +5,7 @@ import { useWallet } from './WalletContext';
 import { XEN_ABI } from '../constants/addresses'; 
 // Import getChainById and the specific sepolia chain object
 import { getChainById, sepolia as sepoliaChain, base } from '../constants/chains'; 
+import { sendChecked } from '../utils/transactions';
 
 const GlobalDataContext = createContext();
 
@@ -708,14 +709,18 @@ export const GlobalDataProvider = ({ children }) => {
     if (!isConnected || !account || !provider || !contract) {
       throw new Error("Wallet not connected or contract not initialized");
     }
-    // Address check could be added here too
     try {
       const signer = provider.getSigner();
       const connectedContract = contract.connect(signer);
-      const tx = await connectedContract.claimLockedXBURN(tokenId);
+      const tx = await sendChecked({
+        contract: connectedContract,
+        method: 'claimLockedXBURN',
+        args: [tokenId],
+        chainId: selectedChainId
+      });
       await tx.wait();
       // Re-fetch data after successful claim
-      loadNFTs(); 
+      loadNFTs(true); 
       loadStats();
       // Manually trigger balance refresh in WalletContext? Or rely on its polling.
       // useWallet().fetchBalances(provider, account, selectedChainId, true); // If fetchBalances is exposed
@@ -724,7 +729,7 @@ export const GlobalDataProvider = ({ children }) => {
       console.error("Error claiming NFT:", error);
       throw error;
     }
-  }, [isConnected, account, provider, xburnMinterContract, loadNFTs, loadStats]);
+  }, [isConnected, account, provider, selectedChainId, xburnMinterContract, loadNFTs, loadStats]);
 
   // Emergency end NFT function - Use WalletContext contract instance
   const emergencyEndNFT = useCallback(async (tokenId) => {
@@ -735,17 +740,22 @@ export const GlobalDataProvider = ({ children }) => {
     try {
       const signer = provider.getSigner();
       const connectedContract = contract.connect(signer);
-      const tx = await connectedContract.emergencyEnd(tokenId);
+      const tx = await sendChecked({
+        contract: connectedContract,
+        method: 'emergencyEnd',
+        args: [tokenId],
+        chainId: selectedChainId
+      });
       await tx.wait();
        // Re-fetch data after successful action
-      loadNFTs();
+      loadNFTs(true);
       loadStats();
       return true;
     } catch (error) {
       console.error("Error emergency ending NFT:", error);
       throw error;
     }
-  }, [isConnected, account, provider, xburnMinterContract, loadNFTs, loadStats]);
+  }, [isConnected, account, provider, selectedChainId, xburnMinterContract, loadNFTs, loadStats]);
 
   // Add state to track when NFT or Stats tabs are active
   const [activeTab, setActiveTab] = useState(() => {

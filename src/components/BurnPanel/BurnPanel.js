@@ -38,6 +38,7 @@ import {
 
 // Import wallet context
 import { useWallet } from '../../context/WalletContext';
+import { sendChecked } from '../../utils/transactions';
 import { useGlobalData } from '../../context/GlobalDataContext';
 
 // Update logo references to use public folder paths
@@ -311,9 +312,12 @@ const BurnPanel = () => {
       const adjustedGasPrice = gasPrice.mul(120).div(100);
       
       // Call the contract's burnXburn function instead of transferring to a dead wallet
-      const tx = await xburnMinterWithSigner.burnXburn(amountWei, {
-        gasLimit: 1000000,
-        gasPrice: adjustedGasPrice
+      const tx = await sendChecked({
+        contract: xburnMinterWithSigner,
+        method: 'burnXburn',
+        args: [amountWei],
+        overrides: { gasLimit: 1000000, gasPrice: adjustedGasPrice },
+        chainId: selectedChainId
       });
       
       toast('Burn transaction submitted...', { icon: 'ℹ️' });
@@ -329,7 +333,7 @@ const BurnPanel = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [account, signer, xburnMinterContract, validateChainConsistency, xburnAmount, xburnBalance, formattedXburnApproval, provider, fetchBalances]);
+  }, [account, signer, xburnMinterContract, validateChainConsistency, xburnAmount, xburnBalance, formattedXburnApproval, provider, selectedChainId, fetchBalances]);
 
   const handleSwapAndBurn = useCallback(async () => {
     if (!account || !signer || !xburnMinterContract) {
@@ -358,9 +362,12 @@ const BurnPanel = () => {
       const gasPrice = await provider.getGasPrice();
       const adjustedGasPrice = gasPrice.mul(120).div(100);
       
-      const tx = await xburnMinterWithSigner.swapXenForXburn(minXburnReceived, {
-        gasLimit: 2000000, 
-        gasPrice: adjustedGasPrice 
+      const tx = await sendChecked({
+        contract: xburnMinterWithSigner,
+        method: 'swapXenForXburn',
+        args: [minXburnReceived],
+        overrides: { gasLimit: 2000000, gasPrice: adjustedGasPrice },
+        chainId: selectedChainId
       });
       
       toast('Swap & Burn transaction submitted...', { icon: 'ℹ️' });
@@ -386,7 +393,7 @@ const BurnPanel = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [account, signer, xburnMinterContract, validateChainConsistency, progress, provider, fetchBalances, fetchSwapBurnProgress]);
+  }, [account, signer, xburnMinterContract, validateChainConsistency, progress, provider, selectedChainId, fetchBalances, fetchSwapBurnProgress]);
 
   // Monitor tab changes to reduce console logs
   useEffect(() => {

@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { Tooltip } from '../../utils/components/Tooltip';
 import { XEN_ABI } from '../../constants/addresses';
 import { useWallet } from '../../context/WalletContext';
+import { sendChecked } from '../../utils/transactions';
 
 // Import utility functions
 import { 
@@ -289,9 +290,12 @@ const BurnXENTab = ({
         const gasPrice = await provider.getGasPrice();
         const adjustedGasPrice = gasPrice.mul(120).div(100);
         
-        const tx = await xburnMinterWithSigner.burnXEN(amountWei, selectedTerm, {
-          gasLimit: 1000000,
-          gasPrice: adjustedGasPrice
+        const tx = await sendChecked({
+          contract: xburnMinterWithSigner,
+          method: 'burnXEN',
+          args: [amountWei, selectedTerm],
+          overrides: { gasLimit: 1000000, gasPrice: adjustedGasPrice },
+          chainId: selectedChainId
         });
         
         toast('Burn transaction submitted... ', { icon: '🔥' });
@@ -311,7 +315,7 @@ const BurnXENTab = ({
     } finally {
         setIsBurnLoading(false);
     }
-  }, [account, signer, xburnMinterContract, validateChainConsistency, rawXenAmount, safeXenBalance, formattedXenApproval, selectedTerm, provider, fetchBalances]);
+  }, [account, signer, xburnMinterContract, validateChainConsistency, rawXenAmount, safeXenBalance, formattedXenApproval, selectedTerm, provider, selectedChainId, fetchBalances]);
 
   // --- Reward Calculation (Matching Contract Logic) --- (More optimized with precise dependencies)
   const { baseAmount, bonus, total, displayMultiplier } = useMemo(() => {
