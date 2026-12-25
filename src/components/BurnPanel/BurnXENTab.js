@@ -6,12 +6,13 @@ import { Tooltip } from '../../utils/components/Tooltip';
 import { XEN_ABI } from '../../constants/addresses';
 import { useWallet } from '../../context/WalletContext';
 import { describeTxFailure, sendChecked, waitForSuccess } from '../../utils/transactions';
+import { useRewardTerms } from '../../hooks/useRewardTerms';
+import { estimateReward, formatEstimate, formatMultiplier } from '../../utils/rewardEstimate';
 
 // Import utility functions
 import { 
   formatDecimals,
-  safelyCompareWithBalance,
-  parseInputValue
+  safelyCompareWithBalance
 } from '../../utils/tokenUtils';
 
 // Use public path for XEN logo
@@ -25,11 +26,7 @@ const BASE_RATIO = 1000000; // 1M XEN = 1 XBURN
 // const MemoizedFireParticles = React.memo(FireParticles); // Removed
 
 // BurnXENTab component for burning XEN tokens
-const BurnXENTab = ({ 
-  xenBalance,
-  ampStart,
-  ampSnapshot,
-}) => {
+const BurnXENTab = ({ xenBalance }) => {
   // Get wallet and global data context
   const { 
     provider, 
@@ -320,36 +317,17 @@ const BurnXENTab = ({
     }
   }, [account, signer, xburnMinterContract, validateChainConsistency, rawXenAmount, safeXenBalance, formattedXenApproval, selectedTerm, provider, selectedChainId, fetchBalances]);
 
-  // --- Reward Calculation (Matching Contract Logic) --- (More optimized with precise dependencies)
-  const { baseAmount, bonus, total, displayMultiplier } = useMemo(() => {
-    const inputAmount = parseFloat(rawXenAmount) || 0;
-    if (inputAmount <= 0) {
-      return { baseAmount: 0, bonus: 0, total: 0, displayMultiplier: 1 };
-    }
-
-    const currentBaseAmount = inputAmount / BASE_RATIO;
-    
-    // Ensure ampStart is valid
-    const validAmpStart = ampStart > 0 ? ampStart : 1; // Avoid division by zero
-
-    // Calculate percentages (scale: 0-100)
-    const termPercentage = (selectedTerm * 100) / MAX_TERM;
-    const ampPercentage = (ampSnapshot * 100) / validAmpStart;
-
-    // Calculate bonus based on contract formula
-    // (base * term% * amp%) / 10000
-    const calculatedBonus = (currentBaseAmount * termPercentage * ampPercentage) / 10000;
-    
-    const calculatedTotal = currentBaseAmount + calculatedBonus;
-    const calculatedMultiplier = currentBaseAmount > 0 ? calculatedTotal / currentBaseAmount : 1;
-
-    return {
-      baseAmount: currentBaseAmount,
-      bonus: calculatedBonus,
-      total: calculatedTotal,
-      displayMultiplier: calculatedMultiplier
-    };
-  }, [rawXenAmount, selectedTerm, ampStart, ampSnapshot]);
+  // Reward estimate, from values read from the selected chain's contract
+  const { status: termsStatus, terms } = useRewardTerms(xburnMinterContract, selectedChainId);
+  const estimate = useMemo(
+    () => estimateReward({ amount: rawXenAmount, termDays: selectedTerm, chainId: selectedChainId, terms }),
+    [rawXenAmount, selectedTerm, selectedChainId, terms]
+  );
+  // The multiplier does not depend on the amount, so show it before one is entered
+  const multiplier = useMemo(() => {
+    const sample = estimateReward({ amount: String(BASE_RATIO), termDays: selectedTerm, chainId: selectedChainId, terms });
+    return sample ? `${formatMultiplier(sample)}x` : null;
+  }, [selectedTerm, selectedChainId, terms]);
 
   // Determine if approval button should be shown - memoized to prevent recalculation
   const buttonStates = useMemo(() => {
@@ -438,7 +416,7 @@ const BurnXENTab = ({
                    className="term-input"
                    disabled={isApproveLoading || isBurnLoading}
                 />
-                <div className="term-input-note">Multiplier: {formatDecimals(displayMultiplier, 4)}x</div>
+                <div className="term-input-note">Multiplier: {multiplier || (termsStatus === 'loading' ? 'loading...' : 'estimate unavailable')}</div>
              </div>
         </div>
 
@@ -472,26 +450,38 @@ const BurnXENTab = ({
               <span>Potential XBURN Reward</span>
             </div>
             
-            <div className="base-amount-display">
-              <div className="base-label">Base ({formatDecimals(rawXenAmount || 0)} XEN / {BASE_RATIO.toLocaleString()})</div>
-              <div className="base-result">
-                {formatDecimals(baseAmount, 6)} XBURN
+            {terms ? (
+              <>
+                <div className="base-amount-display">
+                  <div className="base-label">Base ({formatDecimals(rawXenAmount || 0)} XEN / {terms.baseRatio.toLocaleString('en-US')})</div>
+                  <div className="base-result">
+                    {estimate ? formatEstimate(estimate.base) : '0'} XBURN
+                  </div>
+                </div>
+                
+                <div className="reward-formula">
+                  <div className="formula-label">Term Bonus ({selectedTerm} days, {terms.currentAMP} AMP)</div>
+                  <div className="formula-result">
+                    + {estimate ? formatEstimate(estimate.bonus) : '0'} XBURN
+                  </div>
+                </div>
+                
+                <div className="reward-total">
+                  <div className="total-label">Estimated Total XBURN</div>
+                  <div className="total-value">
+                    {estimate ? formatEstimate(estimate.total) : '0'} XBURN
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="reward-unavailable" role="note">
+                <strong>{termsStatus === 'loading' ? 'Loading estimate...' : 'Estimate unavailable'}</strong>
+                <p>
+                  The contract sets your reward when you burn: 1 XBURN for every {BASE_RATIO.toLocaleString('en-US')} XEN,
+                  plus a bonus that grows with the term and with the contract's current AMP, which can fall over time.
+                </p>
               </div>
-            </div>
-            
-            <div className="reward-formula">
-              <div className="formula-label">Term Bonus ({selectedTerm} days, {formatDecimals(ampSnapshot, 0)} AMP)</div>
-              <div className="formula-result">
-                + {formatDecimals(bonus, 8)} XBURN
-              </div>
-            </div>
-            
-            <div className="reward-total">
-              <div className="total-label">Estimated Total XBURN</div>
-              <div className="total-value">
-                {formatDecimals(total, 8)} XBURN
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -501,8 +491,6 @@ const BurnXENTab = ({
 
 BurnXENTab.propTypes = {
   xenBalance: PropTypes.string,
-  ampStart: PropTypes.number.isRequired,
-  ampSnapshot: PropTypes.number.isRequired,
 };
 
 // Wrap the entire component in React.memo to prevent unnecessary re-renders

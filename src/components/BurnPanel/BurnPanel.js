@@ -26,11 +26,6 @@ import {
   safelyCompareWithBalance
 } from '../../utils/tokenUtils';
 
-// Import constants
-import { 
-  DEFAULT_AMP_START,
-} from '../../utils/constants';
-
 // Import contract addresses and ABIs - REMOVED unused import
 // import {
 //   XENBURNER_ADDRESS 
@@ -39,7 +34,6 @@ import {
 // Import wallet context
 import { useWallet } from '../../context/WalletContext';
 import { describeTxFailure, sendChecked, waitForSuccess } from '../../utils/transactions';
-import { useGlobalData } from '../../context/GlobalDataContext';
 
 // Update logo references to use public folder paths
 // eslint-disable-next-line no-unused-vars
@@ -58,12 +52,11 @@ const MemoizedBurnXENTab = React.memo(BurnXENTab);
 const MemoizedBurnXBURNTab = React.memo(BurnXBURNTab);
 const MemoizedSwapBurnTab = React.memo(SwapBurnTab);
 
-// Cache for progress data to reduce re-fetches
-const progressCache = {
-  data: null,
-  timestamp: 0,
-  expiryTime: 30000 // 30 seconds cache
-};
+// Cache for progress data to reduce re-fetches, keyed by chain and contract
+// because every chain accumulates XEN separately
+const progressCache = new Map();
+const PROGRESS_CACHE_EXPIRY = 30000; // 30 seconds
+const EMPTY_PROGRESS = { percentage: 0, accumulated: '0', threshold: '0' };
 
 /**
  * BurnPanel - Main component container for different burn/swap tabs
@@ -83,22 +76,24 @@ const BurnPanel = () => {
     selectedChainId
   } = useWallet();
   
-  const { stats: globalStatsData } = useGlobalData(); 
-
   const { activeTab, setActiveTab } = useContext(BurnPanelContext);
   
   const [isLoading, setIsLoading] = useState(false); 
-  const [progress, setProgress] = useState({ percentage: 0, accumulated: '0', threshold: '0' });
+  const progressKey = xburnMinterContract ? `${selectedChainId}:${xburnMinterContract.address}` : null;
+  const [progressState, setProgressState] = useState({ key: null, data: EMPTY_PROGRESS });
+  // Progress loaded for another chain is never shown for this one
+  const progress = progressState.key === progressKey ? progressState.data : EMPTY_PROGRESS;
   const [approving, setApproving] = useState(false);
   const [xburnAmount, setXburnAmount] = useState('');
   
   // Memoize this function to improve performance
-  const fetchSwapBurnProgress = useCallback(async () => { 
+  const fetchSwapBurnProgress = useCallback(async (forceRefresh = false) => { 
     // Check cache first
     const now = Date.now();
-    if (progressCache.data && (now - progressCache.timestamp < progressCache.expiryTime)) {
+    const cached = progressCache.get(progressKey);
+    if (!forceRefresh && cached && (now - cached.timestamp < PROGRESS_CACHE_EXPIRY)) {
       console.log("Using cached progress data");
-      setProgress(progressCache.data);
+      setProgressState({ key: progressKey, data: cached.data });
       return;
     }
 
@@ -113,7 +108,6 @@ const BurnPanel = () => {
     // Keep address check
     if (xburnMinterContract.address.toLowerCase() !== currentAddresses.XBURN_MINTER_ADDRESS.toLowerCase()) {
         console.warn(`Fetch Swap Burn Progress: Contract address mismatch. Expected ${currentAddresses.XBURN_MINTER_ADDRESS}, got ${xburnMinterContract.address}`);
-        setProgress({ percentage: 0, accumulated: '0', threshold: '0' });
         return; 
     }
 
@@ -143,15 +137,14 @@ const BurnPanel = () => {
       };
       
       // Update the cache
-      progressCache.data = progressData;
-      progressCache.timestamp = now;
+      progressCache.set(progressKey, { data: progressData, timestamp: now });
       
-      setProgress(prev => ({ ...prev, ...progressData })); 
+      setProgressState({ key: progressKey, data: progressData }); 
       console.log("Swap Burn Progress fetched.");
     } catch (error) {
       console.error('Error fetching Swap Burn Progress:', error);
     }
-  }, [account, xburnMinterContract, getCurrentAddresses]);
+  }, [account, xburnMinterContract, getCurrentAddresses, progressKey]);
 
   // Use a single effect to fetch progress data
   useEffect(() => {
@@ -159,7 +152,7 @@ const BurnPanel = () => {
       fetchSwapBurnProgress();
       
       // Set up interval with a longer delay for less frequent refreshes
-      const intervalId = setInterval(fetchSwapBurnProgress, 60000); // Check once per minute
+      const intervalId = setInterval(() => fetchSwapBurnProgress(), 60000); // Check once per minute
       
       return () => clearInterval(intervalId);
     }
@@ -349,7 +342,7 @@ const BurnPanel = () => {
 
     const accumulatedNum = parseFloat(progress?.accumulated || '0');
     const thresholdNum = parseFloat(progress?.threshold || '0');
-    if (!progress || accumulatedNum < (thresholdNum * 0.999)) { 
+    if (!(thresholdNum > 0) || accumulatedNum < (thresholdNum * 0.999)) { 
        toast.error('Threshold not reached yet for Swap & Burn.');
        return;
     }
@@ -376,7 +369,7 @@ const BurnPanel = () => {
       await waitForSuccess(tx);
       
       if (fetchBalances) await fetchBalances(true);
-      fetchSwapBurnProgress();
+      fetchSwapBurnProgress(true);
       
       toast.success('Swap & Burn executed successfully!');
     } catch (error) {
@@ -404,11 +397,6 @@ const BurnPanel = () => {
       {activeTab === 'burnXEN' && (
         <MemoizedBurnXENTab
           xenBalance={xenBalance}
-          ampStart={2397}
-          ampSnapshot={parseInt(globalStatsData?.data?.currentAMP || DEFAULT_AMP_START.toString())}
-          daysSinceLaunch={parseInt(globalStatsData?.data?.daysSinceLaunch || '0')}
-          totalBurnedXEN={globalStatsData?.data?.totalXenBurned || '0'}
-          totalMintedXBURN={globalStatsData?.data?.totalXburnMinted || '0'}
         />
       )}
       
