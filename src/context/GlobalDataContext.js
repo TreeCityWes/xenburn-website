@@ -5,6 +5,7 @@ import { useWallet } from './WalletContext';
 import { XEN_ABI } from '../constants/addresses'; 
 // Import getChainById and the specific sepolia chain object
 import { getChainById, sepolia as sepoliaChain, base } from '../constants/chains'; 
+import { isSameWallet, sendChecked, waitForSuccess } from '../utils/transactions';
 
 const GlobalDataContext = createContext();
 
@@ -77,9 +78,10 @@ export const GlobalDataProvider = ({ children }) => {
   });
 
   // --- Debounce Timestamps - Increased intervals for better performance ---
-  const lastNftFetchTime = useRef(0);
+  const lastNftFetch = useRef({ wallet: null, time: 0 });
+  const latestNftLoad = useRef(0);
   const MIN_NFT_FETCH_INTERVAL = 5000; // Increased from 1000ms to 5000ms
-  const lastStatsFetchTime = useRef(0);
+  const lastStatsFetch = useRef({ contract: null, time: 0 });
   const MIN_STATS_FETCH_INTERVAL = 10000; // Increased from 3000ms to 10000ms
   const lastPriceFetchTime = useRef(0);
   const MIN_PRICE_FETCH_INTERVAL = 60000; // Increased to 1 minute
@@ -91,6 +93,10 @@ export const GlobalDataProvider = ({ children }) => {
   // const xenftBurnContract = useCallback(...);
   // const xenContract = useCallback(...);
   // const xburnContract = useCallback(...);
+
+  // What the page shows right now, for loads that finish after it has changed
+  const currentWallet = useRef(null);
+  currentWallet.current = { chainId: selectedChainId, account, contract: nftContract?.address };
 
   // --- Data Loading Functions (Updated for Multi-Chain) ---
 
@@ -134,6 +140,8 @@ export const GlobalDataProvider = ({ children }) => {
       
       return {
         tokenId: tokenId.toString(),
+        // Which wallet state these details belong to; token IDs repeat across networks
+        loadedFor: { chainId: selectedChainId, account, contract: nftContractInstance.address },
         details: {
           xenAmount: details.xenAmount.toString(),
           maturityTs: details.maturityTs.toString(),
@@ -159,9 +167,9 @@ export const GlobalDataProvider = ({ children }) => {
       return;
     }
 
-    const now = Date.now();
-    if (!forceRefresh && now - lastNftFetchTime.current < MIN_NFT_FETCH_INTERVAL) return;
-    lastNftFetchTime.current = now;
+    // A claim can outlast a wallet switch and then ask for the previous wallet's list
+    const wallet = { chainId: selectedChainId, account, contract: nftContract.address };
+    if (!isSameWallet(wallet, currentWallet.current)) return;
 
     // Use instances from WalletContext
     const minterContract = xburnMinterContract;
@@ -184,6 +192,16 @@ export const GlobalDataProvider = ({ children }) => {
         return; 
     }
 
+    // Throttled separately for each wallet, so a switch always loads the new list
+    const now = Date.now();
+    const lastFetch = lastNftFetch.current;
+    if (!forceRefresh && isSameWallet(lastFetch.wallet, wallet) && now - lastFetch.time < MIN_NFT_FETCH_INTERVAL) return;
+    lastNftFetch.current = { wallet, time: now };
+
+    // Only the newest load, for the wallet still in use, may change what is shown
+    const thisLoad = ++latestNftLoad.current;
+    const isOutdated = () => latestNftLoad.current !== thisLoad || !isSameWallet(wallet, currentWallet.current);
+
     setLoadingNFTs(true);
     setNftError(null);
 
@@ -194,10 +212,12 @@ export const GlobalDataProvider = ({ children }) => {
       let totalNFTsCount = 0;
       try {
         const balance = await nftContractInstance.balanceOf(account);
+        if (isOutdated()) return;
         totalNFTsCount = parseInt(balance.toString(), 10);
         setTotalNFTs(totalNFTsCount);
         setTotalPages(Math.ceil(totalNFTsCount / PER_PAGE) || 1);
       } catch (error) {
+        if (isOutdated()) return;
         console.error('Error getting NFT balance:', error);
         setNftError('Error getting NFT balance');
         setLoadingNFTs(false);
@@ -230,6 +250,7 @@ export const GlobalDataProvider = ({ children }) => {
       }
       
       const results = await Promise.all(promises);
+      if (isOutdated()) return;
       results.forEach(tokenId => { if (tokenId !== null) tokenIds.push(tokenId); });
       
       if (tokenIds.length === 0) {
@@ -242,6 +263,7 @@ export const GlobalDataProvider = ({ children }) => {
       // Load details for the first NFT (or handle pagination)
       const firstTokenId = tokenIds[0];
       const details = await loadNFTById(firstTokenId);
+      if (isOutdated()) return;
       
       if (details) {
         setNfts([{ ...details, allTokenIds: tokenIds }]);
@@ -251,9 +273,9 @@ export const GlobalDataProvider = ({ children }) => {
 
     } catch (error) {
       console.error(`Error loading NFTs on chain ${selectedChainId}:`, error);
-      setNftError(error.message);
+      if (!isOutdated()) setNftError(error.message);
     } finally {
-      setLoadingNFTs(false);
+      if (latestNftLoad.current === thisLoad) setLoadingNFTs(false);
     }
     // Updated dependencies
   }, [isConnected, account, provider, selectedChainId, getCurrentAddresses, nftContract, xburnMinterContract, currentPage, loadNFTById]);
@@ -264,9 +286,6 @@ export const GlobalDataProvider = ({ children }) => {
   }, []);
 
   const loadStats = useCallback(async (forceRefresh = false) => {
-    const now = Date.now();
-    if (now - lastStatsFetchTime.current < MIN_STATS_FETCH_INTERVAL) return;
-    lastStatsFetchTime.current = now;
     const minterContract = xburnMinterContract;
     const currentAddresses = getCurrentAddresses();
     
@@ -293,6 +312,15 @@ export const GlobalDataProvider = ({ children }) => {
         setStats(prev => ({ ...prev, loading: false, error: "Contract mismatch" }));
         return; 
     }
+    
+    // Throttle only fetches that can succeed, and separately for each contract, so
+    // an early call or a network switch can't stop the first real load
+    const now = Date.now();
+    const lastFetch = lastStatsFetch.current;
+    if (!forceRefresh && lastFetch.contract === minterContract && now - lastFetch.time < MIN_STATS_FETCH_INTERVAL) return;
+    const thisFetch = { contract: minterContract, time: now };
+    lastStatsFetch.current = thisFetch;
+    const isStale = () => lastStatsFetch.current !== thisFetch;
     
     setStats(prev => ({ ...prev, loading: true, error: null }));
     
@@ -416,6 +444,9 @@ export const GlobalDataProvider = ({ children }) => {
         ampDecayDaysLeft: ampDecayDaysLeft?.toString() ?? '0',
       };
       
+      // A newer load, or a network switch, has replaced this one
+      if (isStale()) return;
+      
       console.log("Final formatted stats data:", finalStatsData);
 
       setStats({
@@ -429,6 +460,7 @@ export const GlobalDataProvider = ({ children }) => {
     } catch (overallError) {
       // Catch any unexpected error during the process
       console.error(`Overall error loading stats on chain ${selectedChainId}:`, overallError);
+      if (isStale()) return;
       setStats(prev => ({ ...prev, loading: false, error: overallError.message || 'Unknown error loading stats' }));
     }
   // Dependencies: Only trigger when account, provider, chain, contract, or addresses change.
@@ -683,10 +715,15 @@ export const GlobalDataProvider = ({ children }) => {
        // Reduced logging for better performance
        // console.log(`GlobalData: Not ready for loading. Clearing data. isConnected: ${isConnected}, account: ${!!account}, provider: ${!!provider}, chainId: ${selectedChainId}, contractsLoading: ${isLoadingContracts}`);
        // Clear data if not ready
+       latestNftLoad.current += 1;
+       lastNftFetch.current = { wallet: null, time: 0 };
+       setLoadingNFTs(false);
+       setNftError(null);
        setNfts([]);
        setTotalNFTs(0);
        setTotalPages(1);
        // Clear stats and prices too
+       lastStatsFetch.current = { contract: null, time: 0 };
        setStats({ loading: false, error: null, data: { /* initial data structure */ }, lastFetched: 0 });
        setXenPrice('0');
        setXburnPrice('0');
@@ -702,20 +739,33 @@ export const GlobalDataProvider = ({ children }) => {
   }, [isConnected, account, provider, selectedChainId, isLoadingContracts, 
       loadNFTs, fetchBalances, loadStats, fetchDexScreenerData, fetchExternalStats]);
 
+  // Refuses to act on NFT details that were loaded for another network, account or contract
+  const assertLoadedForWallet = useCallback((loadedFor) => {
+    if (!isSameWallet(loadedFor, { chainId: selectedChainId, account, contract: nftContract?.address })) {
+      throw new Error('Your network or account changed after this NFT was loaded. Nothing was sent.');
+    }
+  }, [selectedChainId, account, nftContract]);
+
   // Claim NFT function - Use WalletContext contract instance
-  const claimNFT = useCallback(async (tokenId) => {
+  const claimNFT = useCallback(async (tokenId, loadedFor) => {
     const contract = xburnMinterContract;
     if (!isConnected || !account || !provider || !contract) {
       throw new Error("Wallet not connected or contract not initialized");
     }
-    // Address check could be added here too
     try {
+      assertLoadedForWallet(loadedFor);
       const signer = provider.getSigner();
       const connectedContract = contract.connect(signer);
-      const tx = await connectedContract.claimLockedXBURN(tokenId);
-      await tx.wait();
+      const tx = await sendChecked({
+        contract: connectedContract,
+        method: 'claimLockedXBURN',
+        args: [tokenId],
+        chainId: selectedChainId,
+        account
+      });
+      await waitForSuccess(tx);
       // Re-fetch data after successful claim
-      loadNFTs(); 
+      loadNFTs(true); 
       loadStats();
       // Manually trigger balance refresh in WalletContext? Or rely on its polling.
       // useWallet().fetchBalances(provider, account, selectedChainId, true); // If fetchBalances is exposed
@@ -724,28 +774,35 @@ export const GlobalDataProvider = ({ children }) => {
       console.error("Error claiming NFT:", error);
       throw error;
     }
-  }, [isConnected, account, provider, xburnMinterContract, loadNFTs, loadStats]);
+  }, [isConnected, account, provider, selectedChainId, xburnMinterContract, assertLoadedForWallet, loadNFTs, loadStats]);
 
   // Emergency end NFT function - Use WalletContext contract instance
-  const emergencyEndNFT = useCallback(async (tokenId) => {
+  const emergencyEndNFT = useCallback(async (tokenId, loadedFor) => {
     const contract = xburnMinterContract;
      if (!isConnected || !account || !provider || !contract) {
       throw new Error("Wallet not connected or contract not initialized");
     }
     try {
+      assertLoadedForWallet(loadedFor);
       const signer = provider.getSigner();
       const connectedContract = contract.connect(signer);
-      const tx = await connectedContract.emergencyEnd(tokenId);
-      await tx.wait();
+      const tx = await sendChecked({
+        contract: connectedContract,
+        method: 'emergencyEnd',
+        args: [tokenId],
+        chainId: selectedChainId,
+        account
+      });
+      await waitForSuccess(tx);
        // Re-fetch data after successful action
-      loadNFTs();
+      loadNFTs(true);
       loadStats();
       return true;
     } catch (error) {
       console.error("Error emergency ending NFT:", error);
       throw error;
     }
-  }, [isConnected, account, provider, xburnMinterContract, loadNFTs, loadStats]);
+  }, [isConnected, account, provider, selectedChainId, xburnMinterContract, assertLoadedForWallet, loadNFTs, loadStats]);
 
   // Add state to track when NFT or Stats tabs are active
   const [activeTab, setActiveTab] = useState(() => {
@@ -852,22 +909,6 @@ export const GlobalDataProvider = ({ children }) => {
       setXburnPrice('0'); 
       setPoolTvl('0');
       
-      // When chain changes, clear any stale data
-      setStats(prev => ({
-        ...prev,
-        data: {
-          totalXenBurned: '0',
-          totalXburnMinted: '0',
-          totalXburnBurned: '0',
-          globalBurnRank: '0',
-          userXenBurned: '0',
-          userXburnMinted: '0',
-          userXburnBurned: '0'
-        },
-        loading: false,
-        error: null
-      }));
-      
       // Reset the price fetch time to ensure we fetch regardless of when the last fetch was
       lastPriceFetchTime.current = 0;
       
@@ -900,6 +941,13 @@ export const GlobalDataProvider = ({ children }) => {
   }, [selectedChainId, isConnected, provider, account, activeTab, 
       fetchDexScreenerData, loadNFTs, retryOperation]);
 
+  // Clear stats when the chain or account changes. This is separate from the effect
+  // above, which also runs on tab changes and would wipe stats that are still valid.
+  useEffect(() => {
+    lastStatsFetch.current = { contract: null, time: 0 };
+    setStats({ loading: false, error: null, data: {}, lastFetched: 0 });
+  }, [selectedChainId, account]);
+
   // Add a dedicated effect to load stats when contracts finish loading
   useEffect(() => {
     // Only trigger when we have completed loading contracts AND we're connected
@@ -907,7 +955,7 @@ export const GlobalDataProvider = ({ children }) => {
       console.log(`GlobalDataContext: Contracts finished loading for chain ${selectedChainId}, loading stats now`);
       
       // Load stats immediately when contracts become available
-      retryOperation(() => loadStats(true))
+      retryOperation(() => loadStats())
         .catch(error => console.error("Failed to load stats after contracts initialized:", error));
     }
   }, [isConnected, account, provider, selectedChainId, loadStats, retryOperation, isLoadingContracts]);

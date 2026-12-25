@@ -109,7 +109,7 @@
   transition: transform 0.2s;
 }
 
-/* Ensure the div added by dangerouslySetInnerHTML fills container */
+/* Ensure the wrapper around the art fills the container */
 .nft-image-container > div {
     width: 90%;
     height: 90%;
@@ -118,7 +118,8 @@
     justify-content: center;
 }
 
-/* Target the SVG element itself */
+/* The NFT art itself */
+.nft-image-container .nft-art,
 .nft-image-container svg {
   display: block; 
   max-width: 100%; 

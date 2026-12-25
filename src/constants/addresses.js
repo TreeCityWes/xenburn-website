@@ -97,9 +97,8 @@ export const addresses = {
   },
 };
 
-export const getAddresses = (chainId) => {
-  return addresses[chainId] || addresses[base.id]; 
-};
+// Returns null for an unknown chain, so another chain's addresses are never used by mistake
+export const getAddresses = (chainId) => addresses[chainId] || null;
 
 export const XEN_ABI = xenAbi;
 export const XENBURNER_ABI = xenBurnerAbi;

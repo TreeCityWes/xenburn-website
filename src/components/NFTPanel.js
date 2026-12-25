@@ -1,9 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useReducer, useRef } from 'react';
 import { useGlobalData } from '../context/GlobalDataContext';
 import { useWallet } from '../context/WalletContext';
 import './NFTPanel/NFTPanel.css';
 import { ethers } from 'ethers';
 import { toast } from 'react-hot-toast';
+import { describeTxFailure, isSameWallet } from '../utils/transactions';
+
+const hasMatured = (nft) => Math.floor(Date.now() / 1000) >= nft.details.maturityTs;
 
 export const NFTPanel = () => {
   const { 
@@ -21,15 +24,38 @@ export const NFTPanel = () => {
   
   const {
     account,
-    nftContract
+    nftContract,
+    selectedChainId
   } = useWallet();
 
-  const [selectedNFT, setSelectedNFT] = useState(null);
+  const [loadedNFT, setSelectedNFT] = useState(null);
   const [claiming, setClaiming] = useState(false);
   const [emergencyEnding, setEmergencyEnding] = useState(false);
   const [selectedTokenId, setSelectedTokenId] = useState(null);
   const [loadingSelectedNFT, setLoadingSelectedNFT] = useState(false);
-  const [nftSvg, setNftSvg] = useState(null);
+  const [nftImage, setNftImage] = useState(null);
+  const [endRequest, setConfirmingEnd] = useState(null);
+  const [, refreshView] = useReducer((count) => count + 1, 0);
+
+  // Never show or act on an NFT that was loaded for another network, account or contract
+  const wallet = { chainId: selectedChainId, account, contract: nftContract?.address };
+  const selectedNFT = isSameWallet(loadedNFT?.loadedFor, wallet) ? loadedNFT : null;
+  const confirmingEnd = isSameWallet(endRequest?.loadedFor, wallet) ? endRequest : null;
+  const listIsStale = nfts?.length > 0 && !isSameWallet(nfts[0].loadedFor, wallet);
+
+  // The latest wallet and selection, for work that finishes after they have changed
+  const latest = useRef({});
+  latest.current = { wallet, loadedNFT };
+
+  // Forget the confirmation after a switch, so that switching back doesn't reopen it
+  useEffect(() => {
+    setConfirmingEnd(null);
+  }, [selectedChainId, account, nftContract]);
+
+  // The list can still belong to the previous wallet state, for example just after a switch
+  useEffect(() => {
+    if (listIsStale) loadNFTs(true);
+  }, [listIsStale, loadNFTs]);
 
   // Fetch NFT SVG from tokenURI - define fetchNftSvg BEFORE using it in any effects
   const fetchNftSvg = useCallback(async (tokenId) => {
@@ -61,25 +87,22 @@ export const NFTPanel = () => {
           
           // The image field contains the SVG data
           if (metadata.image && metadata.image.startsWith('data:image/svg+xml;base64,')) {
-            const svgBase64 = metadata.image.split(',')[1];
-            const svgString = atob(svgBase64);
-            console.log("SVG data retrieved");
-            setNftSvg(svgString);
+            setNftImage(metadata.image);
           } else {
             console.error("Image data not found or not in expected format");
-            setNftSvg(null);
+            setNftImage(null);
           }
         } else {
           console.error("Token URI not in expected format");
-          setNftSvg(null);
+          setNftImage(null);
         }
       } catch (error) {
         console.error(`Error calling tokenURI for token ID ${tokenId}:`, error);
-        setNftSvg(null);
+        setNftImage(null);
       }
     } catch (error) {
       console.error(`Error in fetchNftSvg for token ID ${tokenId}:`, error);
-      setNftSvg(null);
+      setNftImage(null);
     }
   }, [nftContract]);
 
@@ -91,23 +114,27 @@ export const NFTPanel = () => {
     }
   }, [account, currentPage, loadNFTs]);
 
-  // When nfts change, set the first one as selected if available
+  // When nfts change, keep the selected one if it is still listed, or else select the first
   useEffect(() => {
     if (nfts && nfts.length > 0 && nfts[0]) {
       console.log("NFTPanel: NFTs loaded successfully:", nfts.length, "NFTs");
       console.log("NFTPanel: First NFT data:", nfts[0]);
-      setSelectedNFT(nfts[0]);
-      setSelectedTokenId(nfts[0].tokenId);
+      const shown = latest.current.loadedNFT;
+      const isStillListed = shown && shown.tokenId !== nfts[0].tokenId &&
+        isSameWallet(shown.loadedFor, nfts[0].loadedFor) && nfts[0].allTokenIds?.includes(shown.tokenId);
+      const selected = isStillListed ? shown : nfts[0];
+      setSelectedNFT(selected);
+      setSelectedTokenId(selected.tokenId);
       
       // Load SVG for the selected NFT
-      if (nfts[0].tokenId) {
-        fetchNftSvg(nfts[0].tokenId);
+      if (selected.tokenId) {
+        fetchNftSvg(selected.tokenId);
       }
     } else {
       console.log("NFTPanel: No NFTs available or data is incomplete");
       setSelectedNFT(null);
       setSelectedTokenId(null);
-      setNftSvg(null);
+      setNftImage(null);
     }
   }, [nfts, fetchNftSvg]);
 
@@ -116,9 +143,10 @@ export const NFTPanel = () => {
     if (!tokenId || tokenId === selectedTokenId) return;
     
     console.log(`Selecting NFT with token ID: ${tokenId}`);
+    const startedFor = latest.current.wallet;
     setLoadingSelectedNFT(true);
     setSelectedTokenId(tokenId);
-    setNftSvg(null);
+    setNftImage(null);
     
     try {
       // Check if the token is already loaded
@@ -131,9 +159,11 @@ export const NFTPanel = () => {
         // Load the NFT details
         console.log(`Loading NFT details for token ID: ${tokenId}`);
         const nftDetails = await loadNFTById(tokenId);
+        if (!isSameWallet(startedFor, latest.current.wallet)) return;
         if (nftDetails) {
           console.log(`Successfully loaded NFT details for token ID: ${tokenId}`, nftDetails);
           setSelectedNFT(nftDetails);
+          setSelectedTokenId(tokenId); // the list may have reloaded meanwhile
         } else {
           console.error(`Failed to load NFT details for token ID: ${tokenId}`);
           toast.error(`Failed to load NFT #${tokenId}`);
@@ -150,35 +180,56 @@ export const NFTPanel = () => {
     }
   }, [nfts, selectedTokenId, loadNFTById, fetchNftSvg]);
 
-  const handleClaimNFT = async (tokenId) => {
+  // Show the new details of an NFT, unless another one has been opened since
+  const updateNFT = (nft, updatedNFT) => setSelectedNFT((shown) => (
+    shown?.tokenId === nft.tokenId && isSameWallet(shown.loadedFor, nft.loadedFor) ? updatedNFT : shown
+  ));
+
+  const handleClaimNFT = async (nft) => {
     if (claiming) return;
+    const { tokenId, loadedFor } = nft;
     
     setClaiming(true);
     try {
       console.log("Claiming NFT:", tokenId);
-      await claimNFT(tokenId);
+      await claimNFT(tokenId, loadedFor);
+      toast.success(`NFT #${tokenId} claimed.`);
       // Refresh the NFT details after claiming
       const updatedNFT = await loadNFTById(tokenId);
-      setSelectedNFT(updatedNFT);
+      updateNFT(nft, updatedNFT);
     } catch (error) {
       console.error('Error claiming NFT:', error);
+      toast.error(describeTxFailure('Claim failed.', error));
     } finally {
       setClaiming(false);
     }
   };
 
-  const handleEmergencyEnd = async (tokenId) => {
-    if (emergencyEnding) return;
+  // Time passes without a render, so check again whenever the user acts on an early end
+  const stopIfMatured = (nft) => {
+    if (!hasMatured(nft)) return false;
+    setConfirmingEnd(null);
+    refreshView(); // swaps the Emergency End button for Claim Rewards
+    toast(`NFT #${nft.tokenId} has matured. You can now claim the full reward.`);
+    return true;
+  };
+
+  const handleEmergencyEnd = async (nft) => {
+    if (emergencyEnding || stopIfMatured(nft)) return;
+    const { tokenId, loadedFor } = nft;
     
+    setConfirmingEnd(null);
     setEmergencyEnding(true);
     try {
       console.log("Emergency ending NFT:", tokenId);
-      await emergencyEndNFT(tokenId);
+      await emergencyEndNFT(tokenId, loadedFor);
+      toast.success(`NFT #${tokenId} ended.`);
       // Refresh the NFT details after emergency ending
       const updatedNFT = await loadNFTById(tokenId);
-      setSelectedNFT(updatedNFT);
+      updateNFT(nft, updatedNFT);
     } catch (error) {
       console.error('Error emergency ending NFT:', error);
+      toast.error(describeTxFailure('Emergency End failed.', error));
     } finally {
       setEmergencyEnding(false);
     }
@@ -373,7 +424,7 @@ export const NFTPanel = () => {
           {!claimed && isMatured && (
             <button 
               className="claim-button"
-              onClick={() => handleClaimNFT(selectedNFT.tokenId)}
+              onClick={() => handleClaimNFT(selectedNFT)}
               disabled={claiming}
               style={{ background: "#ff5722", color: "white" }}
             >
@@ -384,7 +435,7 @@ export const NFTPanel = () => {
           {!claimed && !isMatured && (
             <button 
               className="emergency-end-button"
-              onClick={() => handleEmergencyEnd(selectedNFT.tokenId)}
+              onClick={() => { if (!stopIfMatured(selectedNFT)) setConfirmingEnd(selectedNFT); }}
               disabled={emergencyEnding}
             >
               {emergencyEnding ? 'Processing...' : 'Emergency End (Forfeit Rewards)'}
@@ -399,10 +450,12 @@ export const NFTPanel = () => {
   const renderNftImage = () => {
     if (!selectedNFT) return null;
     
-    if (nftSvg) {
+    if (nftImage) {
       return (
         <div className="nft-image-container">
-          <div dangerouslySetInnerHTML={{ __html: nftSvg }} />
+          <div>
+            <img src={nftImage} alt={`NFT #${selectedNFT.tokenId}`} className="nft-art" />
+          </div>
         </div>
       );
     } else {
@@ -412,6 +465,35 @@ export const NFTPanel = () => {
         </div>
       );
     }
+  };
+
+  const renderEndConfirmation = () => {
+    if (!confirmingEnd) return null;
+    const { tokenId, details } = confirmingEnd;
+    const forfeited = ethers.BigNumber.from(details.rewardAmount).sub(details.baseMint);
+    
+    return (
+      <div className="confirmation-modal-backdrop" onClick={() => setConfirmingEnd(null)}>
+        <div
+          className="confirmation-modal-content"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="end-confirmation-title"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => { if (e.key === 'Escape') setConfirmingEnd(null); }}
+        >
+          <h3 id="end-confirmation-title">End NFT #{tokenId} early?</h3>
+          <p>You will receive {formatTokenAmount(details.baseMint)} XBURN now.</p>
+          <p className="warning-text">
+            You will give up the {formatTokenAmount(forfeited)} XBURN term bonus. This can't be undone.
+          </p>
+          <div className="confirmation-buttons">
+            <button className="confirm-no" autoFocus onClick={() => setConfirmingEnd(null)}>Keep NFT</button>
+            <button className="confirm-yes" onClick={() => handleEmergencyEnd(confirmingEnd)}>End early</button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const renderNoNFTsMessage = () => {
@@ -484,6 +566,7 @@ export const NFTPanel = () => {
         {renderNFTSelector()}
         
         {selectedNFT && renderNFTDetails()}
+        {selectedNFT && renderEndConfirmation()}
         
         {totalPages > 1 && (
           <div className="pagination">
