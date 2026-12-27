@@ -22,7 +22,7 @@ const defineChain = (id, name, rpcUrls, blockExplorerUrls, nativeCurrency, logoU
 export const ethereum = defineChain(
   1,
   'Ethereum',
-  ['https://eth.llamarpc.com', 'https://ethereum.publicnode.com'], // Public RPC endpoints
+  ['https://ethereum.publicnode.com'], // Public RPC endpoints
   'https://etherscan.io',
   { name: 'Ether', symbol: 'ETH', decimals: 18 },
   '/logos/xen.png' // Ethereum Logo Path
@@ -55,7 +55,7 @@ export const optimism = defineChain(
 export const sepolia = defineChain(
   11155111,
   'Sepolia',
-  ['https://rpc.sepolia.org'], // Using public RPC endpoint
+  ['https://ethereum-sepolia-rpc.publicnode.com'], // Using public RPC endpoint
   'https://sepolia.etherscan.io',
   { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
   '/logos/xen.png' // Updated Sepolia Logo Path
@@ -98,7 +98,7 @@ avalanche.network = 'avalanche';
 export const bsc = defineChain(
   56,
   'BNB Chain',
-  ['https://binance.llamarpc.com', 'https://bsc-dataseed.binance.org', 'https://bsc-dataseed1.defibit.io', 'https://bsc-dataseed1.ninicoin.io'],
+  ['https://bsc-dataseed.binance.org', 'https://bsc-dataseed1.defibit.io', 'https://bsc-dataseed1.ninicoin.io'],
   'https://bscscan.com',
   { name: 'BNB', symbol: 'BNB', decimals: 18 },
   '/logos/bxen.png' // BSC Logo Path

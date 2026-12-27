@@ -16,9 +16,7 @@ export const NFTPanel = () => {
     loadNFTs, 
     claimNFT, 
     emergencyEndNFT,
-    currentPage,
-    totalPages,
-    setCurrentPage,
+    totalNFTs,
     loadNFTById
   } = useGlobalData();
   
@@ -106,13 +104,13 @@ export const NFTPanel = () => {
     }
   }, [nftContract]);
 
-  // Load NFTs when component mounts or account/page changes
+  // Load NFTs when component mounts or the account changes
   useEffect(() => {
-    console.log("NFTPanel: Loading NFTs for account", account, "page", currentPage);
+    console.log("NFTPanel: Loading NFTs for account", account);
     if (account) {
       loadNFTs();
     }
-  }, [account, currentPage, loadNFTs]);
+  }, [account, loadNFTs]);
 
   // When nfts change, keep the selected one if it is still listed, or else select the first
   useEffect(() => {
@@ -235,22 +233,9 @@ export const NFTPanel = () => {
     }
   };
 
-  // eslint-disable-next-line no-unused-vars
   const handleRetry = () => {
     console.log("Retrying NFT load");
     loadNFTs(true);
-  };
-
-  const handlePrevPage = () => {
-    if (currentPage > 1) {
-      setCurrentPage(currentPage - 1);
-    }
-  };
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) {
-      setCurrentPage(currentPage + 1);
-    }
   };
 
   // Helper function to determine NFT status
@@ -569,21 +554,10 @@ export const NFTPanel = () => {
         {selectedNFT && renderNFTDetails()}
         {selectedNFT && renderEndConfirmation()}
         
-        {totalPages > 1 && (
+        {nfts[0].allTokenIds?.length < totalNFTs && (
           <div className="pagination">
-            <button 
-              onClick={handlePrevPage} 
-              disabled={currentPage === 1 || loadingNFTs}
-            >
-              Previous
-            </button>
-            <span>Page {currentPage} of {totalPages}</span>
-            <button 
-              onClick={handleNextPage} 
-              disabled={currentPage === totalPages || loadingNFTs}
-            >
-              Next
-            </button>
+            <span>Showing {nfts[0].allTokenIds.length} of {totalNFTs} NFTs. The rest could not be loaded.</span>
+            <button onClick={handleRetry}>Retry</button>
           </div>
         )}
       </div>
