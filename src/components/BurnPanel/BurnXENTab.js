@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import PropTypes from 'prop-types';
+import { xenRequest } from './pendingBurn';
 import { ethers } from 'ethers';
 import toast from 'react-hot-toast';
 import { Tooltip } from '../../utils/components/Tooltip';
@@ -43,8 +44,9 @@ const BurnXENTab = ({ xenBalance }) => {
   // Internal State
   const [rawXenAmount, setRawXenAmount] = useState('');
   const [selectedTerm, setSelectedTerm] = useState(0);
-  const [isApproveLoading, setIsApproveLoading] = useState(false);
-  const [isBurnLoading, setIsBurnLoading] = useState(false);
+  const pending = xenRequest.usePending();
+  const isApproveLoading = pending === 'approve';
+  const isBurnLoading = pending === 'burn';
   const [error, setError] = useState('');
 
   // Add default value for xenBalance
@@ -160,11 +162,6 @@ const BurnXENTab = ({ xenBalance }) => {
         return;
     }
     
-    // Validate chain consistency
-    if (!(await validateChainConsistency())) {
-      return;
-    }
-    
     const xenTokenAddress = currentAddresses.XEN_ADDRESS;
     const burnerAddress = currentAddresses.XENBURNER_ADDRESS;
     if (!xenTokenAddress || !burnerAddress) {
@@ -183,8 +180,10 @@ const BurnXENTab = ({ xenBalance }) => {
       return;
     }
 
-    setIsApproveLoading(true);
+    // Lock the submit button before the first asynchronous wallet check.
+    if (!xenRequest.start('approve')) return;
     try {
+        if (!(await validateChainConsistency())) return;
         const amountToApproveWei = ethers.utils.parseUnits(rawXenAmount, 18);
         
         // Use the xenContract from context if available, otherwise create a new instance
@@ -219,7 +218,7 @@ const BurnXENTab = ({ xenBalance }) => {
         toast.error(message);
         setError(message);
     } finally {
-        setIsApproveLoading(false);
+        xenRequest.finish();
     }
   }, [rawXenAmount, safeXenBalance, account, signer, selectedChainId, getCurrentAddresses, provider, validateChainConsistency, xenContract, fetchBalances]);
 
@@ -229,11 +228,6 @@ const BurnXENTab = ({ xenBalance }) => {
     if (!account || !signer || !xburnMinterContract) {
         toast.error('Please connect wallet and ensure contracts loaded');
         return;
-    }
-
-    // Validate chain consistency
-    if (!(await validateChainConsistency())) {
-      return;
     }
 
     if (!rawXenAmount || parseFloat(rawXenAmount) <= 0) {
@@ -260,8 +254,10 @@ const BurnXENTab = ({ xenBalance }) => {
         return;
     }
 
-    setIsBurnLoading(true);
+    // Lock the submit button before the first asynchronous wallet check.
+    if (!xenRequest.start('burn')) return;
     try {
+        if (!(await validateChainConsistency())) return;
         const xburnMinterWithSigner = xburnMinterContract.connect(signer);
         const amountWei = ethers.utils.parseUnits(rawXenAmount, 18);
         
@@ -293,7 +289,7 @@ const BurnXENTab = ({ xenBalance }) => {
         toast.error(message);
         setError(message);
     } finally {
-        setIsBurnLoading(false);
+        xenRequest.finish();
     }
   }, [account, signer, xburnMinterContract, validateChainConsistency, rawXenAmount, safeXenBalance, formattedXenApproval, selectedTerm, provider, selectedChainId, fetchBalances]);
 
@@ -473,4 +469,4 @@ BurnXENTab.propTypes = {
 };
 
 // Wrap the entire component in React.memo to prevent unnecessary re-renders
-export default React.memo(BurnXENTab); 
+export default React.memo(BurnXENTab);

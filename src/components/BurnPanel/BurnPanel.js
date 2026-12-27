@@ -5,6 +5,7 @@ import './BurnPanel.css';
 
 // Import sub-components
 import BurnXENTab from './BurnXENTab';
+import { xburnRequest } from './pendingBurn';
 import BurnXBURNTab from './BurnXBURNTab';
 import SwapBurnTab from './SwapBurnTab';
 // import SwapTab from './SwapTab'; // REMOVED IMPORT
@@ -76,7 +77,7 @@ const BurnPanel = () => {
   
   const { activeTab, setActiveTab } = useContext(BurnPanelContext);
   
-  const [isLoading, setIsLoading] = useState(false); 
+  const isLoading = xburnRequest.usePending() === 'burn';
   const progressKey = xburnMinterContract ? `${selectedChainId}:${xburnMinterContract.address}` : null;
   const [progressState, setProgressState] = useState({ key: null, data: EMPTY_PROGRESS });
   // Progress loaded for another chain is never shown for this one
@@ -209,11 +210,6 @@ const BurnPanel = () => {
       return;
     }
 
-    // Validate chain consistency
-    if (!(await validateChainConsistency())) {
-      return;
-    }
-
     if (!xburnAmount || parseFloat(xburnAmount) <= 0) {
       toast.error('Please enter an amount to burn');
       return;
@@ -222,8 +218,10 @@ const BurnPanel = () => {
       toast.error('Amount exceeds your balance');
       return;
     }
-    setIsLoading(true);
+    // Lock the submit button before the first asynchronous wallet check.
+    if (!xburnRequest.start('burn')) return;
     try {
+      if (!(await validateChainConsistency())) return;
       const xburnMinterWithSigner = xburnMinterContract.connect(signer);
       const amountWei = ethers.utils.parseUnits(xburnAmount, 18);
       
@@ -253,7 +251,7 @@ const BurnPanel = () => {
       console.error('Error burning XBURN:', error);
       toast.error(describeTxFailure('Error burning XBURN:', error));
     } finally {
-      setIsLoading(false);
+      xburnRequest.finish();
     }
   }, [account, signer, xburnMinterContract, validateChainConsistency, xburnAmount, xburnBalance, provider, selectedChainId, fetchBalances]);
 
@@ -300,4 +298,4 @@ const BurnPanel = () => {
   );
 };
 
-export default React.memo(BurnPanel); 
+export default React.memo(BurnPanel);
