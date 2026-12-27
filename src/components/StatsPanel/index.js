@@ -126,7 +126,7 @@ const StatsPanel = () => {
   // Handle stats refresh
   const handleRefreshStats = useCallback(() => {
     console.log("Manually refreshing stats...");
-    if (loadStats) loadStats();
+    if (loadStats) loadStats(true);
     if (fetchDexScreenerData) fetchDexScreenerData();
     if (fetchExternalStats) fetchExternalStats();
   }, [loadStats, fetchDexScreenerData, fetchExternalStats]);

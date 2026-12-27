@@ -840,6 +840,21 @@
   text-align: center; 
 }
 
+/* Shown instead of numbers when the contract's reward terms can't be read */
+.reward-unavailable {
+  background-color: rgba(232, 93, 4, 0.15);
+  border-radius: 6px;
+  padding: 12px;
+  margin-top: 10px;
+  text-align: center;
+}
+
+.reward-unavailable p {
+  margin: 8px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
 .reward-total {
   display: block; 
   background-color: rgba(232, 93, 4, 0.15); /* Persimmon Orange Tint */

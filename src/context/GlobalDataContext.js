@@ -79,7 +79,7 @@ export const GlobalDataProvider = ({ children }) => {
   // --- Debounce Timestamps - Increased intervals for better performance ---
   const lastNftFetchTime = useRef(0);
   const MIN_NFT_FETCH_INTERVAL = 5000; // Increased from 1000ms to 5000ms
-  const lastStatsFetchTime = useRef(0);
+  const lastStatsFetch = useRef({ contract: null, time: 0 });
   const MIN_STATS_FETCH_INTERVAL = 10000; // Increased from 3000ms to 10000ms
   const lastPriceFetchTime = useRef(0);
   const MIN_PRICE_FETCH_INTERVAL = 60000; // Increased to 1 minute
@@ -264,9 +264,6 @@ export const GlobalDataProvider = ({ children }) => {
   }, []);
 
   const loadStats = useCallback(async (forceRefresh = false) => {
-    const now = Date.now();
-    if (now - lastStatsFetchTime.current < MIN_STATS_FETCH_INTERVAL) return;
-    lastStatsFetchTime.current = now;
     const minterContract = xburnMinterContract;
     const currentAddresses = getCurrentAddresses();
     
@@ -293,6 +290,15 @@ export const GlobalDataProvider = ({ children }) => {
         setStats(prev => ({ ...prev, loading: false, error: "Contract mismatch" }));
         return; 
     }
+    
+    // Throttle only fetches that can succeed, and separately for each contract, so
+    // an early call or a network switch can't stop the first real load
+    const now = Date.now();
+    const lastFetch = lastStatsFetch.current;
+    if (!forceRefresh && lastFetch.contract === minterContract && now - lastFetch.time < MIN_STATS_FETCH_INTERVAL) return;
+    const thisFetch = { contract: minterContract, time: now };
+    lastStatsFetch.current = thisFetch;
+    const isStale = () => lastStatsFetch.current !== thisFetch;
     
     setStats(prev => ({ ...prev, loading: true, error: null }));
     
@@ -416,6 +422,9 @@ export const GlobalDataProvider = ({ children }) => {
         ampDecayDaysLeft: ampDecayDaysLeft?.toString() ?? '0',
       };
       
+      // A newer load, or a network switch, has replaced this one
+      if (isStale()) return;
+      
       console.log("Final formatted stats data:", finalStatsData);
 
       setStats({
@@ -429,6 +438,7 @@ export const GlobalDataProvider = ({ children }) => {
     } catch (overallError) {
       // Catch any unexpected error during the process
       console.error(`Overall error loading stats on chain ${selectedChainId}:`, overallError);
+      if (isStale()) return;
       setStats(prev => ({ ...prev, loading: false, error: overallError.message || 'Unknown error loading stats' }));
     }
   // Dependencies: Only trigger when account, provider, chain, contract, or addresses change.
@@ -687,6 +697,7 @@ export const GlobalDataProvider = ({ children }) => {
        setTotalNFTs(0);
        setTotalPages(1);
        // Clear stats and prices too
+       lastStatsFetch.current = { contract: null, time: 0 };
        setStats({ loading: false, error: null, data: { /* initial data structure */ }, lastFetched: 0 });
        setXenPrice('0');
        setXburnPrice('0');
@@ -852,22 +863,6 @@ export const GlobalDataProvider = ({ children }) => {
       setXburnPrice('0'); 
       setPoolTvl('0');
       
-      // When chain changes, clear any stale data
-      setStats(prev => ({
-        ...prev,
-        data: {
-          totalXenBurned: '0',
-          totalXburnMinted: '0',
-          totalXburnBurned: '0',
-          globalBurnRank: '0',
-          userXenBurned: '0',
-          userXburnMinted: '0',
-          userXburnBurned: '0'
-        },
-        loading: false,
-        error: null
-      }));
-      
       // Reset the price fetch time to ensure we fetch regardless of when the last fetch was
       lastPriceFetchTime.current = 0;
       
@@ -900,6 +895,13 @@ export const GlobalDataProvider = ({ children }) => {
   }, [selectedChainId, isConnected, provider, account, activeTab, 
       fetchDexScreenerData, loadNFTs, retryOperation]);
 
+  // Clear stats when the chain or account changes. This is separate from the effect
+  // above, which also runs on tab changes and would wipe stats that are still valid.
+  useEffect(() => {
+    lastStatsFetch.current = { contract: null, time: 0 };
+    setStats({ loading: false, error: null, data: {}, lastFetched: 0 });
+  }, [selectedChainId, account]);
+
   // Add a dedicated effect to load stats when contracts finish loading
   useEffect(() => {
     // Only trigger when we have completed loading contracts AND we're connected
@@ -907,7 +909,7 @@ export const GlobalDataProvider = ({ children }) => {
       console.log(`GlobalDataContext: Contracts finished loading for chain ${selectedChainId}, loading stats now`);
       
       // Load stats immediately when contracts become available
-      retryOperation(() => loadStats(true))
+      retryOperation(() => loadStats())
         .catch(error => console.error("Failed to load stats after contracts initialized:", error));
     }
   }, [isConnected, account, provider, selectedChainId, loadStats, retryOperation, isLoadingContracts]);
