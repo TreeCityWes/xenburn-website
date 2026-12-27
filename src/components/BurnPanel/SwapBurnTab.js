@@ -8,8 +8,6 @@ import { Tooltip } from '../../utils/components';
  */
 const SwapBurnTab = ({
   progress,
-  isLoading,
-  handleSwapAndBurn
 }) => {
   // Memoize derived values from progress
   const { 
@@ -29,7 +27,7 @@ const SwapBurnTab = ({
     const displayPerc = Math.min(100, Math.max(0, actualPerc));
     const remaining = formatDecimals(Math.max(0, threshold - accumulated), { useCommas: true });
     // Until progress has loaded the threshold is 0, which must not count as reached
-    const reached = threshold > 0 && accumulated >= (threshold * 0.999);
+    const reached = threshold > 0 && accumulated >= threshold;
     
     return {
       actualPercentage: actualPerc,
@@ -67,7 +65,7 @@ const SwapBurnTab = ({
       
       <h2 className="burn-title swapBurn">Swap & Burn</h2>
       <p className="burn-subtitle">
-        Trigger when the 500M XEN threshold is reached
+        Swap &amp; Burn is disabled because a reliable quote is unavailable to set a minimum output.
       </p>
       
       <div className="progress-container">
@@ -131,25 +129,15 @@ const SwapBurnTab = ({
         <div className="swap-burn-button-container button-container">
           <div className="button-wrapper burn-wrapper">
             <button
-              className="burn-button"
-              onClick={handleSwapAndBurn}
-              disabled={isLoading || !thresholdReached}
-            >
-              {isLoading ? (
-                <div className="button-loading">
-                  <div className="loader"></div>
-                  <span>Processing Swap & Burn...</span>
-                </div>
-              ) : (
-                'SWAP & BURN NOW'
-              )}
+              className="burn-button" disabled>
+              SWAP &amp; BURN NOW
             </button>
           </div>
         </div>
         
         <div className="estimated-completion">
           {thresholdReached ? (
-            <span className="ready">Ready to Swap & Burn!</span>
+            <span className="ready">Accumulation threshold reached</span>
           ) : (
             <span>
               {progress?.accumulated && progress?.threshold ? 

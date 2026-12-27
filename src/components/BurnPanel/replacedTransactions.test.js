@@ -23,7 +23,7 @@ const show = ({ tab, approved, waitError, signerAccount = ACCOUNT }) => {
       address,
       provider: { getNetwork: async () => ({ chainId: 8453 }) },
       signer: { getAddress: async () => signerAccount },
-      callStatic: { burnXEN: async () => {}, burnXburn: async () => {}, swapXenForXburn: async () => {} },
+      callStatic: { approve: async () => true, burnXEN: async () => {}, burnXburn: async () => {}, swapXenForXburn: async () => {} },
       burnXEN: send, burnXburn: send, swapXenForXburn: send, approve: send,
       getAccumulationProgress: async () => ({ accumulated: wei('600'), threshold: wei('500'), percentage: ethers.constants.Zero }),
       getGlobalStats: async () => ({ currentAMP: ethers.BigNumber.from(1784) }),
@@ -61,9 +61,13 @@ const show = ({ tab, approved, waitError, signerAccount = ACCOUNT }) => {
   return send;
 };
 
-const press = async (name) => {
+const press = async (name, value = '5000000') => {
   const amount = screen.queryAllByRole('textbox')[0];
-  if (amount) fireEvent.change(amount, { target: { value: '5000000' } });
+  if (amount) {
+    fireEvent.change(amount, { target: { value } });
+    fireEvent.blur(amount);
+    expect(amount).toHaveValue(value);
+  }
   const button = await screen.findByRole('button', { name });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
@@ -78,9 +82,7 @@ beforeEach(() => {
 const actions = [
   ['burning XEN', { tab: 'burnXEN', approved: true }, 'BURN XEN NOW', /XEN burned successfully/, /^Burn failed: .*failed on the network/],
   ['approving XEN', { tab: 'burnXEN', approved: false }, 'APPROVE XEN', /approved successfully/, /^Approval failed: .*failed on the network/],
-  ['burning XBURN', { tab: 'burnXBURN', approved: true }, /^BURN XBURN/, /XBURN burned successfully/, /^Error burning XBURN: .*failed on the network/],
-  ['approving XBURN', { tab: 'burnXBURN', approved: false }, 'APPROVE XBURN', /approved successfully/, /^Error approving tokens: .*failed on the network/],
-  ['Swap & Burn', { tab: 'swapBurn', approved: true }, /^SWAP & BURN NOW/, /executed successfully/, /^Error executing Swap & Burn: .*failed on the network/],
+  ['burning XBURN', { tab: 'burnXBURN', approved: false }, /^BURN XBURN/, /XBURN burned successfully/, /^Error burning XBURN: .*failed on the network/],
 ];
 
 test.each(actions)('%s succeeds when the wallet speeds the transaction up', async (_name, setup, button, success, failure) => {
@@ -106,9 +108,36 @@ test.each(actions)('%s is not called a failure when its result cannot be read', 
   expect(screen.queryByText(/failed|^Error/)).not.toBeInTheDocument();
 });
 
-test.each(actions.filter(([name]) => !name.startsWith('approving')))('%s sends nothing after an account switch in the wallet', async (_name, setup, button) => {
+test.each(actions)('%s sends nothing after an account switch in the wallet', async (_name, setup, button) => {
   const send = show({ ...setup, waitError: spedUp(1), signerAccount: '0x0000000000000000000000000000000000000001' });
   await press(button);
+  expect((await screen.findAllByText(/using a different account/)).length).toBeGreaterThan(0);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('XEN approval uses the exact input down to the last atom', async () => {
+  const send = show({ tab: 'burnXEN', waitError: spedUp(1) });
+  await press('APPROVE XEN', '5.000000000000000001');
+  await waitFor(() => expect(send).toHaveBeenCalledWith(getAddresses(8453).XENBURNER_ADDRESS, wei('5.000000000000000001')));
+});
+
+test('XBURN has no approval and requires a successful simulation', async () => {
+  const send = show({ tab: 'burnXBURN' });
+  useWallet.mock.results[0].value.xburnMinterContract.callStatic.burnXburn = async () => { throw new Error('offline'); };
+  expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
+  await press(/^BURN XBURN/);
+  expect(await screen.findByText(/Could not simulate/)).toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('XEN approval rechecks the signer after simulation', async () => {
+  const send = show({ tab: 'burnXEN' });
+  const { xenContract } = useWallet.mock.results[0].value;
+  xenContract.callStatic.approve = async () => {
+    xenContract.signer.getAddress = async () => ethers.constants.AddressZero;
+    return true;
+  };
+  await press('APPROVE XEN');
   expect((await screen.findAllByText(/using a different account/)).length).toBeGreaterThan(0);
   expect(send).not.toHaveBeenCalled();
 });

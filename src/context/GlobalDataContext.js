@@ -776,7 +776,7 @@ export const GlobalDataProvider = ({ children }) => {
     }
   }, [isConnected, account, provider, selectedChainId, xburnMinterContract, assertLoadedForWallet, loadNFTs, loadStats]);
 
-  // Emergency end NFT function - Use WalletContext contract instance
+  // The contract has no expiry. Leave an hour for signing and mining and reject stale heads.
   const emergencyEndNFT = useCallback(async (tokenId, loadedFor) => {
     const contract = xburnMinterContract;
      if (!isConnected || !account || !provider || !contract) {
@@ -789,6 +789,19 @@ export const GlobalDataProvider = ({ children }) => {
       const tx = await sendChecked({
         contract: connectedContract,
         method: 'emergencyEnd',
+        requireSimulation: true,
+        beforeSend: async () => {
+          const stats = await connectedContract.getTokenStats(tokenId);
+          const block = await provider.getBlock('latest');
+          const maturity = stats.maturityTs.toNumber();
+          const now = Math.floor(Date.now() / 1000);
+          if (!Number.isSafeInteger(block?.timestamp) || block.timestamp <= 0 ||
+              !Number.isSafeInteger(maturity) || !Number.isSafeInteger(now) || now - block.timestamp > 300 ||
+              stats.isClaimed !== false || stats.isClaimable !== false ||
+              maturity <= Math.max(now, block.timestamp) + 3600) {
+            throw new Error('Cannot verify more than one hour remains. Wait for maturity and claim the full reward.');
+          }
+        },
         args: [tokenId],
         chainId: selectedChainId,
         account

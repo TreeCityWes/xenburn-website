@@ -485,7 +485,8 @@ export const NFTPanel = () => {
           <h3 id="end-confirmation-title">End NFT #{tokenId} early?</h3>
           <p>You will receive {formatTokenAmount(details.baseMint)} XBURN now.</p>
           <p className="warning-text">
-            You will give up the {formatTokenAmount(forfeited)} XBURN term bonus. This can't be undone.
+            You will give up the {formatTokenAmount(forfeited)} XBURN term bonus. This can't be undone. Even if the transaction is mined after maturity, you still lose the bonus.
+            Emergency End is blocked during the final hour.
           </p>
           <div className="confirmation-buttons">
             <button className="confirm-no" autoFocus onClick={() => setConfirmingEnd(null)}>Keep NFT</button>

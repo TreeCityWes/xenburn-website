@@ -21,7 +21,7 @@ let holdNextList;
 
 const createWallet = ({ chainId, account, matured = false, tokenIds = [12], nftAddress = getAddresses(chainId).XBURN_NFT_ADDRESS }) => {
   const addresses = { ...getAddresses(chainId), XBURN_NFT_ADDRESS: nftAddress };
-  const provider = { _isProvider: true, getNetwork: async () => ({ chainId: live.chainId }), getSigner: () => ({}) };
+  const provider = { _isProvider: true, getBlock: async () => ({ timestamp: inDays(0).toNumber() }), getNetwork: async () => ({ chainId: live.chainId }), getSigner: () => ({}) };
   const send = (method) => async (...args) => {
     sent.push({ method, args, chainId: live.chainId, account: live.account });
     return { hash: '0xabc', wait };
@@ -33,7 +33,7 @@ const createWallet = ({ chainId, account, matured = false, tokenIds = [12], nftA
     callStatic: { emergencyEnd: async () => {}, claimLockedXBURN: async () => {} },
     emergencyEnd: send('emergencyEnd'),
     claimLockedXBURN: send('claimLockedXBURN'),
-    getTokenStats: async () => ({ isClaimable: matured }),
+    getTokenStats: async () => ({ isClaimable: matured, isClaimed: false, maturityTs: inDays(matured ? -1 : 100) }),
     getStats: async () => ({}),
     globalBurnRank: async () => big(0),
     getGlobalStats: async () => [big(0), big(0), big(0), big(0), big(0)],
@@ -275,4 +275,18 @@ describe.each(Object.keys(actions))('%s', (name) => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect([success, failure].flatMap((text) => screen.queryAllByText((shown) => shown.startsWith(text)))).toHaveLength(1);
   });
+});
+
+test.each([0, -1, 3600, 100 * 86400 + 600, null, 'invalid'])('Emergency End blocks unsafe chain time (%s seconds left)', async remaining => {
+  const { wallet } = await start({ chainId: BASE, account: ALICE });
+  openDialog();
+  expect(screen.getByText(/mined after maturity/)).toBeInTheDocument();
+  const maturityTs = inDays(100);
+  wallet.xburnMinterContract.getTokenStats = async () => ({ maturityTs, isClaimed: false, isClaimable: false });
+  wallet.provider.getBlock = jest.fn(async () => remaining === null ? null : { timestamp: maturityTs.toNumber() - remaining });
+  fireEvent.click(screen.getByRole('button', { name: 'End early' }));
+  await settle();
+  expect(wallet.provider.getBlock).toHaveBeenCalledWith('latest');
+  expect(sent).toEqual([]);
+  expect(screen.getByText(/Cannot verify more than one hour/)).toBeInTheDocument();
 });

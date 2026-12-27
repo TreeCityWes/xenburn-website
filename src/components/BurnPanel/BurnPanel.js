@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useContext, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useContext } from 'react';
 import { ethers } from 'ethers';
 import toast from 'react-hot-toast';
 import './BurnPanel.css';
@@ -68,9 +68,7 @@ const BurnPanel = () => {
     provider, 
     xenBalance, 
     xburnBalance, 
-    xburnApprovalRaw, 
     xburnMinterContract, 
-    xburnTokenContract, 
     fetchBalances, 
     getCurrentAddresses,
     selectedChainId
@@ -83,7 +81,6 @@ const BurnPanel = () => {
   const [progressState, setProgressState] = useState({ key: null, data: EMPTY_PROGRESS });
   // Progress loaded for another chain is never shown for this one
   const progress = progressState.key === progressKey ? progressState.data : EMPTY_PROGRESS;
-  const [approving, setApproving] = useState(false);
   const [xburnAmount, setXburnAmount] = useState('');
   
   // Memoize this function to improve performance
@@ -158,13 +155,6 @@ const BurnPanel = () => {
     }
   }, [account, xburnMinterContract, fetchSwapBurnProgress]);
 
-  // Memoize this calculation to avoid recalculating on every render
-  const formattedXburnApproval = useMemo(() => {
-    return xburnApprovalRaw 
-     ? ethers.utils.formatUnits(xburnApprovalRaw, 18)
-     : '0';
-  }, [xburnApprovalRaw]);
-
   // Helper function to validate chain consistency - memoized for performance
   const validateChainConsistency = useCallback(async () => {
     try {
@@ -213,64 +203,6 @@ const BurnPanel = () => {
     }
   }, [provider, selectedChainId, getCurrentAddresses, xburnMinterContract]);
 
-  const handleApprove = useCallback(async () => {
-    const currentAddresses = getCurrentAddresses(); 
-    if (!account || !signer || !xburnTokenContract || !currentAddresses) { 
-      toast.error('Please connect wallet and ensure token contract is loaded.');
-      return;
-    }
-
-    // Validate chain consistency
-    if (!(await validateChainConsistency())) {
-      return;
-    }
-
-    const amountToApprove = xburnAmount; 
-    const tokenBalance = xburnBalance;
-    const tokenName = 'XBURN';
-    if (!amountToApprove || parseFloat(amountToApprove) <= 0) {
-      toast.error(`Please enter an amount to approve`);
-      return;
-    }
-    if (safelyCompareWithBalance(amountToApprove, tokenBalance)) {
-      toast.error('Amount exceeds your balance');
-      return;
-    }
-
-    setIsLoading(true); 
-    setApproving(true);
-    try {
-      console.log(`Approving ${tokenName} tokens...`);
-      const maxApproval = ethers.constants.MaxUint256;
-      const spenderAddress = currentAddresses.XENBURNER_ADDRESS; 
-      if (!spenderAddress) {
-        toast.error('Burner address not found for this network.');
-        setIsLoading(false);
-        setApproving(false);
-        return;
-      }
-      
-      const tx = await xburnTokenContract.connect(signer).approve(spenderAddress, maxApproval);
-        
-      toast('Approval transaction submitted...', { icon: 'ℹ️' });
-      await waitForSuccess(tx);
-      
-      if (fetchBalances) { 
-          await fetchBalances(true); 
-      } else {
-          console.warn("Could not refresh balances after approval - missing dependencies");
-      }
-      
-      toast.success(`${tokenName} tokens approved successfully!`);
-    } catch (error) {
-      console.error('Error approving tokens:', error);
-      toast.error(describeTxFailure('Error approving tokens:', error));
-    } finally {
-      setIsLoading(false);
-      setApproving(false);
-    }
-  }, [account, signer, xburnTokenContract, getCurrentAddresses, validateChainConsistency, xburnAmount, xburnBalance, fetchBalances]);
-
   const handleBurnXBURN = useCallback(async () => {
     if (!account || !signer || !xburnMinterContract) {
       toast.error('Please connect your wallet');
@@ -290,11 +222,6 @@ const BurnPanel = () => {
       toast.error('Amount exceeds your balance');
       return;
     }
-    if (safelyCompareWithBalance(xburnAmount, formattedXburnApproval)) { 
-      toast.error('Please approve the tokens first');
-      return;
-    }
-
     setIsLoading(true);
     try {
       const xburnMinterWithSigner = xburnMinterContract.connect(signer);
@@ -308,6 +235,7 @@ const BurnPanel = () => {
       const tx = await sendChecked({
         contract: xburnMinterWithSigner,
         method: 'burnXburn',
+        requireSimulation: true,
         args: [amountWei],
         overrides: { gasLimit: 1000000, gasPrice: adjustedGasPrice },
         chainId: selectedChainId,
@@ -327,58 +255,7 @@ const BurnPanel = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [account, signer, xburnMinterContract, validateChainConsistency, xburnAmount, xburnBalance, formattedXburnApproval, provider, selectedChainId, fetchBalances]);
-
-  const handleSwapAndBurn = useCallback(async () => {
-    if (!account || !signer || !xburnMinterContract) {
-      toast.error('Please connect your wallet');
-      return;
-    }
-
-    // Validate chain consistency
-    if (!(await validateChainConsistency())) {
-      return;
-    }
-
-    const accumulatedNum = parseFloat(progress?.accumulated || '0');
-    const thresholdNum = parseFloat(progress?.threshold || '0');
-    if (!(thresholdNum > 0) || accumulatedNum < (thresholdNum * 0.999)) { 
-       toast.error('Threshold not reached yet for Swap & Burn.');
-       return;
-    }
-
-    setIsLoading(true);
-    try {
-      const xburnMinterWithSigner = xburnMinterContract.connect(signer);
-      const minXburnReceived = ethers.utils.parseUnits("1", 0); 
-      console.log("Swap & Burn parameters:", { minXburnReceived: minXburnReceived.toString() });
-      
-      const gasPrice = await provider.getGasPrice();
-      const adjustedGasPrice = gasPrice.mul(120).div(100);
-      
-      const tx = await sendChecked({
-        contract: xburnMinterWithSigner,
-        method: 'swapXenForXburn',
-        args: [minXburnReceived],
-        overrides: { gasLimit: 2000000, gasPrice: adjustedGasPrice },
-        chainId: selectedChainId,
-        account
-      });
-      
-      toast('Swap & Burn transaction submitted...', { icon: 'ℹ️' });
-      await waitForSuccess(tx);
-      
-      if (fetchBalances) await fetchBalances(true);
-      fetchSwapBurnProgress(true);
-      
-      toast.success('Swap & Burn executed successfully!');
-    } catch (error) {
-      console.error('Error executing Swap & Burn:', error);
-      toast.error(describeTxFailure('Error executing Swap & Burn:', error));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [account, signer, xburnMinterContract, validateChainConsistency, progress, provider, selectedChainId, fetchBalances, fetchSwapBurnProgress]);
+  }, [account, signer, xburnMinterContract, validateChainConsistency, xburnAmount, xburnBalance, provider, selectedChainId, fetchBalances]);
 
   // Monitor tab changes to reduce console logs
   useEffect(() => {
@@ -405,10 +282,7 @@ const BurnPanel = () => {
           amount={xburnAmount} 
           setAmount={setXburnAmount} 
           balance={xburnBalance}
-          approved={formattedXburnApproval}
           isLoading={isLoading && activeTab === 'burnXBURN'} 
-          approving={approving && activeTab === 'burnXBURN'} 
-          handleApprove={handleApprove} 
           handleBurn={handleBurnXBURN} 
           amountExceedsBalance={safelyCompareWithBalance(xburnAmount, xburnBalance)} 
         />
@@ -417,8 +291,6 @@ const BurnPanel = () => {
       {activeTab === 'swapBurn' && (
         <MemoizedSwapBurnTab
           progress={progress}
-          isLoading={isLoading && activeTab === 'swapBurn'} 
-          handleSwapAndBurn={handleSwapAndBurn} 
         />
       )}
       

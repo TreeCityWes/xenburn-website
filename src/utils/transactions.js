@@ -44,17 +44,21 @@ const getRevertReason = (error) => {
  * account, and that a read-only simulation doesn't revert, so users don't pay gas for a known failure.
  * The simulation uses its own copy of the inputs: args and overrides are sent as given.
  */
-export const sendChecked = async ({ contract, method, args, overrides, chainId, account }) => {
+export const sendChecked = async ({ contract, method, args, overrides, chainId, account, requireSimulation = false, beforeSend }) => {
   await assertWallet(contract, chainId, account);
 
+  let result;
   try {
-    await contract.callStatic[method](...args, overrides?.gasLimit ? { gasLimit: overrides.gasLimit } : {});
+    result = await contract.callStatic[method](...args, overrides?.gasLimit ? { gasLimit: overrides.gasLimit } : {});
   } catch (error) {
     const reason = getRevertReason(error);
     if (reason) throw new Error(`Nothing was sent, because this transaction would fail: ${reason}.`);
+    if (requireSimulation) throw new Error("Could not simulate this transaction. Nothing was sent.");
     console.warn(`Could not simulate ${method}; continuing without it:`, error);
   }
 
+  if (result === false) throw new Error("The contract declined the request. Nothing was sent.");
+  if (beforeSend) await beforeSend();
   await assertWallet(contract, chainId, account);
   return overrides ? contract[method](...args, overrides) : contract[method](...args);
 };
