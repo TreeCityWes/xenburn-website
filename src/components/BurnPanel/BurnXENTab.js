@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { Tooltip } from '../../utils/components/Tooltip';
 import { XEN_ABI } from '../../constants/addresses';
 import { useWallet } from '../../context/WalletContext';
+import { describeTxFailure, sendChecked, waitForSuccess } from '../../utils/transactions';
 import { useRewardTerms } from '../../hooks/useRewardTerms';
 import { estimateReward, formatEstimate, formatMultiplier } from '../../utils/rewardEstimate';
 
@@ -41,7 +42,6 @@ const BurnXENTab = ({ xenBalance }) => {
   
   // Internal State
   const [rawXenAmount, setRawXenAmount] = useState('');
-  const [displayXenAmount, setDisplayXenAmount] = useState('');
   const [selectedTerm, setSelectedTerm] = useState(0);
   const [isApproveLoading, setIsApproveLoading] = useState(false);
   const [isBurnLoading, setIsBurnLoading] = useState(false);
@@ -65,13 +65,12 @@ const BurnXENTab = ({ xenBalance }) => {
     }
   }, [xenApprovalRaw]);
 
-  // Handler for input change - update both raw and display states
+  // Keep the full amount visible through approval, including after blur.
   const handleInputChange = useCallback((e) => {
       let value = e.target.value;
       // Allow clearing the input or starting with decimal
       if (value === '' || value === '.') {
           setRawXenAmount(value);
-          setDisplayXenAmount(value);
           setError('');
           return;
       }
@@ -81,30 +80,8 @@ const BurnXENTab = ({ xenBalance }) => {
       }
 
       setRawXenAmount(value); // Store raw value for calculations
-      
-      // Format for display (allow typing decimals, format on blur/completion if needed)
-      // Simple approach: just display what's typed for now
-      // More complex: format on blur or use a dedicated input component
-      setDisplayXenAmount(value); 
-      
       setError('');
   }, []);
-
-  // Format display value when input loses focus (optional enhancement)
-  const handleInputBlur = useCallback(() => {
-    try {
-      if (rawXenAmount && !isNaN(parseFloat(rawXenAmount))) {
-        const formatted = parseFloat(rawXenAmount).toFixed(2); // Format to 2 decimals
-        setDisplayXenAmount(formatted);
-      } else if (rawXenAmount === '') {
-        setDisplayXenAmount('');
-      }
-    } catch (e) {
-      console.error("Error formatting on blur:", e);
-      // Keep raw value in display if formatting fails
-      setDisplayXenAmount(rawXenAmount);
-    }
-  }, [rawXenAmount]);
 
   const handleMaxClick = useCallback(() => {
     if (safeXenBalance && parseFloat(safeXenBalance) > 0) {
@@ -113,14 +90,9 @@ const BurnXENTab = ({ xenBalance }) => {
         const parsedBalance = ethers.utils.parseUnits(safeXenBalance, 18);
         const fullFormattedBalance = ethers.utils.formatUnits(parsedBalance, 18);
         setRawXenAmount(fullFormattedBalance);
-        
-        // Format for display
-        const displayFormatted = parseFloat(safeXenBalance).toFixed(2);
-        setDisplayXenAmount(displayFormatted);
       } catch (e) {
         // Fallback if parsing fails
         setRawXenAmount(safeXenBalance);
-        setDisplayXenAmount(parseFloat(safeXenBalance).toFixed(2));
       }
       setError('');
     }
@@ -223,22 +195,33 @@ const BurnXENTab = ({ xenBalance }) => {
             tokenContract = new ethers.Contract(xenTokenAddress, XEN_ABI, signer);
         }
         
-        const tx = await tokenContract.approve(burnerAddress, amountToApproveWei);
+        if (tokenContract.address.toLowerCase() !== xenTokenAddress.toLowerCase()) {
+            throw new Error('XEN contract mismatch. Refresh your wallet and try again.');
+        }
+        const tx = await sendChecked({
+            contract: tokenContract,
+            method: 'approve',
+            args: [burnerAddress, amountToApproveWei],
+            requireSimulation: true,
+            chainId: selectedChainId,
+            account
+        });
         
         toast('Approval transaction submitted...', { icon: '⏳' });
-        await tx.wait();
+        await waitForSuccess(tx);
         
         // Only pass the refresh flag
         if (fetchBalances) await fetchBalances(true); 
         
-        toast.success(`${parseFloat(rawXenAmount).toFixed(2)} XEN tokens approved successfully!`);
+        toast.success(`${rawXenAmount} XEN tokens approved successfully!`);
     } catch (err) {
-        toast.error(`Approval failed: ${err.reason || err.message}`);
-        setError('Approval failed');
+        const message = describeTxFailure('Approval failed:', err);
+        toast.error(message);
+        setError(message);
     } finally {
         setIsApproveLoading(false);
     }
-  }, [rawXenAmount, safeXenBalance, account, signer, getCurrentAddresses, provider, validateChainConsistency, xenContract, fetchBalances]);
+  }, [rawXenAmount, safeXenBalance, account, signer, selectedChainId, getCurrentAddresses, provider, validateChainConsistency, xenContract, fetchBalances]);
 
   // --- Burn XEN Handler ---
   const burnXEN = useCallback(async () => {
@@ -286,29 +269,33 @@ const BurnXENTab = ({ xenBalance }) => {
         const gasPrice = await provider.getGasPrice();
         const adjustedGasPrice = gasPrice.mul(120).div(100);
         
-        const tx = await xburnMinterWithSigner.burnXEN(amountWei, selectedTerm, {
-          gasLimit: 1000000,
-          gasPrice: adjustedGasPrice
+        const tx = await sendChecked({
+          contract: xburnMinterWithSigner,
+          method: 'burnXEN',
+          args: [amountWei, selectedTerm],
+          overrides: { gasLimit: 1000000, gasPrice: adjustedGasPrice },
+          chainId: selectedChainId,
+          account
         });
         
         toast('Burn transaction submitted... ', { icon: '🔥' });
-        await tx.wait();
+        await waitForSuccess(tx);
         
         toast.success('XEN burned successfully!');
         
         setRawXenAmount('');
-        setDisplayXenAmount('');
         // Use the refresh flag only
         if (fetchBalances) await fetchBalances(true);
 
     } catch (err) {
         console.error('Error burning XEN:', err);
-        toast.error(`Burn failed: ${err.reason || err.message}`);
-        setError('Burn transaction failed');
+        const message = describeTxFailure('Burn failed:', err);
+        toast.error(message);
+        setError(message);
     } finally {
         setIsBurnLoading(false);
     }
-  }, [account, signer, xburnMinterContract, validateChainConsistency, rawXenAmount, safeXenBalance, formattedXenApproval, selectedTerm, provider, fetchBalances]);
+  }, [account, signer, xburnMinterContract, validateChainConsistency, rawXenAmount, safeXenBalance, formattedXenApproval, selectedTerm, provider, selectedChainId, fetchBalances]);
 
   // Reward estimate, from values read from the selected chain's contract
   const { status: termsStatus, terms } = useRewardTerms(xburnMinterContract, selectedChainId);
@@ -359,9 +346,8 @@ const BurnXENTab = ({ xenBalance }) => {
               <input
                 type="text"
                 inputMode="decimal"
-                value={displayXenAmount}
+                value={rawXenAmount}
                 onChange={handleInputChange}
-                onBlur={handleInputBlur}
                 placeholder="0.00"
                 className={error && (error === 'Invalid amount' || error === 'Amount exceeds balance') ? 'input-error' : ''}
                 disabled={isApproveLoading || isBurnLoading}

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ethers } from 'ethers';
 import BurnPanel from '../BurnPanel';
 import { useWallet } from '../../context/WalletContext';
@@ -106,7 +106,9 @@ test('switching network replaces the estimate and the swap progress', async () =
   enterBurn('5000000', '365');
   expect(await screen.findByText('Multiplier: 1.0758x')).toBeInTheDocument();
   fireEvent.click(screen.getByText('Swap & Burn'));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'SWAP & BURN NOW' })).toBeEnabled());
+  expect(await screen.findByText('Accumulation threshold reached')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'SWAP & BURN NOW' })).toBeDisabled();
+  expect(screen.getByText(/reliable quote is unavailable/)).toBeInTheDocument();
 
   // Optimism started at AMP 1 and has not reached the threshold
   wallet(10, fakeMinter(10, { amp: 1, ampStart: 1, pending: '132240496' }));

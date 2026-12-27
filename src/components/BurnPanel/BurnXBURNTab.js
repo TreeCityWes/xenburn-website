@@ -9,17 +9,11 @@ const BurnXBURNTab = ({
   amount,
   setAmount,
   balance,
-  approved,
   isLoading,
-  approving,
-  handleApprove,
   handleBurn,
   amountExceedsBalance
 }) => {
-  // Determine if approval is needed
-  const needsApproval = parseFloat(approved) < parseFloat(amount || 0);
   const hasAmount = amount && parseFloat(amount) > 0;
-  const isApproved = hasAmount && !needsApproval && !amountExceedsBalance;
 
   return (
     <div className="tab-content">
@@ -42,13 +36,13 @@ const BurnXBURNTab = ({
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="0.0"
                 className={amountExceedsBalance ? 'input-error' : ''}
-                disabled={isLoading || approving}
+                disabled={isLoading}
               />
             </div>
             <button 
               className="max-button" 
               onClick={() => balance && setAmount(balance)}
-              disabled={!balance || balance === '0' || isLoading || approving}
+              disabled={!balance || balance === '0' || isLoading}
             >
               MAX
             </button>
@@ -59,55 +53,22 @@ const BurnXBURNTab = ({
               <span className="balance-label">Balance:</span>
               <span className="balance-value">{formatDecimals(balance)} XBURN</span>
             </div>
-            <div className="approved-info">
-              <span className="approved-label">Approved:</span>
-              <span className="approved-value">{formatDecimals(approved)} XBURN</span>
-            </div>
           </div>
         </div>
         
         {/* Button container - always in the same position */}
         <div className="button-container">
-          {/* Approve Button Wrapper */}
-          <div className={needsApproval ? 'button-wrapper approve-wrapper' : 'button-wrapper approve-wrapper hidden'}>
-            <button
-              className="approve-button"
-              onClick={handleApprove}
-              disabled={approving || isLoading || !hasAmount || amountExceedsBalance || isApproved}
-            >
-              {approving ? (
-                <>
-                  <div className="loader"></div>
-                  Approving...
-                </>
-              ) : (
-                'APPROVE XBURN'
-              )}
-            </button>
-          </div>
-          
           {/* Burn Button Wrapper */}
           <div className="button-wrapper burn-wrapper">
             <button
               className="burn-button"
               onClick={handleBurn}
-              disabled={
-                isLoading || 
-                approving ||
-                !hasAmount || 
-                amountExceedsBalance ||
-                needsApproval
-              }
+              disabled={isLoading || !hasAmount || amountExceedsBalance}
             >
               {isLoading ? (
                 <>
                   <div className="loader"></div>
                   Burning...
-                </>
-              ) : approving ? (
-                <>
-                  <div className="loader"></div>
-                  Waiting for approval...
                 </>
               ) : (
                 'BURN XBURN NOW'
